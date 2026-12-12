@@ -35,6 +35,8 @@ Upload an image for validation, YOLO11n object detection, PaddleOCR text recogni
 - **Allowed MIME types:** `image/jpeg`, `image/jpg`, `image/png`, `image/webp`
 - **Allowed decoded formats:** `JPEG`, `PNG`, `WEBP`
 - **Maximum size:** `10 MB` (configurable via `MAX_UPLOAD_SIZE_MB`)
+- **Maximum dimensions & pixels:** `8192x8192` and `25,000,000` total pixels (configurable via `MAX_IMAGE_WIDTH`, `MAX_IMAGE_HEIGHT`, `MAX_IMAGE_PIXELS`)
+- **Process concurrency limit:** `1` concurrent analysis per Uvicorn worker process by default with `5.0s` wait timeout (configurable via `MAX_CONCURRENT_ANALYSES`, `ANALYSIS_QUEUE_TIMEOUT_SECONDS`)
 
 ### Success Response (`200 OK`, `status: "success"`)
 
@@ -162,19 +164,37 @@ Upload an image for validation, YOLO11n object detection, PaddleOCR text recogni
 }
 ```
 
-### Partial Failure Response (`200 OK`, `status: "partial_success"`)
+### Nullable Response Fields
 
-If one or two AI modules fail, surviving module results are preserved and failed modules report a sanitized error in `module_status`:
-- If `object_detection` fails: `analysis.objects` is `[]`, while `recognized_text` and `depth` are still returned.
-- If `depth_estimation` fails: `analysis.depth` is `null` and each detected object's `relative_depth` is `null`, while `objects` and `recognized_text` are preserved.
+Clients (such as Flutter) must handle these nullable fields in `AnalyzeResponse`:
+- `analysis.objects[].relative_depth`: `RelativeDepthEstimate | null` (`null` when depth estimation fails or the bounding box yields no valid depth pixels)
+- `analysis.depth`: `DepthAnalysis | null` (`null` when `depth_estimation` fails)
+- `analysis.context`: `ContextFusionResult | null` (`null` when `context_fusion` fails)
+- `analysis.context.objects[].image_position`: `ImagePosition | null` (`null` if an object bounding box is invalid/outside frame)
+- `analysis.context.objects[].relative_depth`: `FusedRelativeDepth | null`
+- `analysis.context.recognized_text[].associated_object_id`, `association_method`, `association_confidence`: `null` when text is unassociated
+- `analysis.scene_description`: `string | null` (`null` when `vlm` is disabled or fails)
+- `module_status.<module>.error`: `string | null` (sanitized message on `"error"`, otherwise `null`)
+- `timings_ms.*_ms`: `float | null` (`null` when the corresponding stage did not run or failed before producing timing; `total_analysis_ms` is always non-null)
+- `ErrorResponse.request_id`: `string | null`
 
-### Complete Module Failure Response (`200 OK`, `status: "error"`)
+### Overall Status & Partial / Complete Failure Behavior (`200 OK`)
 
-If all three AI modules fail, the endpoint does not crash or report `"success"`; it returns `status: "error"` with all three `module_status` entries marked `"error"`.
+`POST /analyze` always returns HTTP `200 OK` once an uploaded image passes input validation (`AnalyzeResponse`), tracking five modules in `module_status`:
+`object_detection`, `ocr`, `depth_estimation`, `context_fusion`, and `vlm`.
 
-### Input Validation & Server Error Responses (`4xx` / `5xx`)
+Each module reports `status: "success" | "disabled" | "error"`. Disabled modules (such as `vlm` when `VLM_ENABLED=false`) are excluded when computing the overall `status`:
+- **`status: "success"` (`200 OK`):** Every active (non-disabled) module succeeded.
+- **`status: "partial_success"` (`200 OK`):** At least one active module succeeded and at least one active module failed. Surviving upstream results are preserved and failed modules report a sanitized error in `module_status.<module>.error`. For example:
+  - If `object_detection` fails: `analysis.objects` is `[]`, while `recognized_text`, `depth`, `context`, and `scene_description` still run.
+  - If `depth_estimation` fails: `analysis.depth` is `null` and each detected object's `relative_depth` is `null`, while `objects` and `recognized_text` are preserved.
+  - If `context_fusion` fails: `analysis.context` is `null`, while `objects`, `recognized_text`, `depth`, and `vlm` (with unavailable context) are still processed.
+  - If `vlm` fails or times out: `analysis.scene_description` is `null`, while all upstream CV, OCR, depth, and context outputs are preserved.
+- **`status: "error"` (`200 OK`):** All active modules (`object_detection`, `ocr`, `depth_estimation`, `context_fusion`, and `vlm` if enabled) failed. The endpoint does not crash or falsely report `"success"`; every active entry in `module_status` is marked `"error"`.
 
-All handled input-validation errors return a standardized JSON payload without exposing internal filesystem paths or secrets:
+### Input Validation & Capacity Error Responses (`4xx` / `5xx`)
+
+All handled input-validation and capacity errors return a standardized `ErrorResponse` JSON payload without exposing internal filesystem paths or secrets:
 
 ```json
 {
@@ -189,6 +209,8 @@ All handled input-validation errors return a standardized JSON payload without e
 | :--- | :--- | :--- |
 | `400 Bad Request` | `empty_file` | Uploaded file is 0 bytes. |
 | `400 Bad Request` | `invalid_image` | Uploaded bytes cannot be decoded as a valid image. |
+| `400 Bad Request` | `image_dimensions_exceeded` | Image width, height, or pixel count exceeds `MAX_IMAGE_WIDTH`, `MAX_IMAGE_HEIGHT`, or `MAX_IMAGE_PIXELS`. |
 | `413 Content Too Large` | `payload_too_large` | Upload exceeds `MAX_UPLOAD_SIZE_MB`. |
 | `415 Unsupported Media Type` | `unsupported_media_type` | Declared content type or decoded image format is not JPEG/PNG/WebP. |
 | `500 Internal Server Error` | `internal_server_error` | Unhandled server error. |
+| `503 Service Unavailable` | `service_busy` | Process-local concurrent analysis capacity (`MAX_CONCURRENT_ANALYSES`) is busy beyond `ANALYSIS_QUEUE_TIMEOUT_SECONDS`. |

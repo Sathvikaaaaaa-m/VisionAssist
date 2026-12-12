@@ -3,7 +3,7 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile
-    image: visionassist-backend:phase3
+    image: visionassist-backend:phase5
     container_name: visionassist-backend
     restart: unless-stopped
     ports:
@@ -18,6 +18,9 @@ services:
       PORT: 8000
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000,http://localhost:8080}
       MAX_UPLOAD_SIZE_MB: ${MAX_UPLOAD_SIZE_MB:-10}
+      MAX_IMAGE_PIXELS: ${MAX_IMAGE_PIXELS:-25000000}
+      MAX_IMAGE_WIDTH: ${MAX_IMAGE_WIDTH:-8192}
+      MAX_IMAGE_HEIGHT: ${MAX_IMAGE_HEIGHT:-8192}
       YOLO_MODEL_PATH: ${YOLO_MODEL_PATH:-/models/yolo11n.pt}
       YOLO_CONFIDENCE_THRESHOLD: ${YOLO_CONFIDENCE_THRESHOLD:-0.25}
       YOLO_DEVICE: cpu
@@ -29,6 +32,8 @@ services:
       OCR_USE_TEXTLINE_ORIENTATION: ${OCR_USE_TEXTLINE_ORIENTATION:-false}
       OCR_MIN_CONFIDENCE: ${OCR_MIN_CONFIDENCE:-0.0}
       EAGER_LOAD_MODELS: ${EAGER_LOAD_MODELS:-false}
+      MAX_CONCURRENT_ANALYSES: ${MAX_CONCURRENT_ANALYSES:-1}
+      ANALYSIS_QUEUE_TIMEOUT_SECONDS: ${ANALYSIS_QUEUE_TIMEOUT_SECONDS:-5.0}
       DEPTH_MODEL_NAME: ${DEPTH_MODEL_NAME:-depth-anything/Depth-Anything-V2-Small-hf}
       DEPTH_DEVICE: cpu
       DEPTH_INPUT_SIZE: ${DEPTH_INPUT_SIZE:-518}
