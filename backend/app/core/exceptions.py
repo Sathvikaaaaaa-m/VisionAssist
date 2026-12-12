@@ -18,12 +18,14 @@ class VisionAssistError(Exception):
         status_code: int = status.HTTP_400_BAD_REQUEST,
         error_code: str = "bad_request",
         request_id: str | None = None,
+        headers: dict[str, str] | None = None,
     ) -> None:
         super().__init__(message)
         self.message = message
         self.status_code = status_code
         self.error_code = error_code
         self.request_id = request_id
+        self.headers = headers
 
 
 class EmptyFileError(VisionAssistError):
@@ -82,6 +84,45 @@ class InvalidImageError(VisionAssistError):
         )
 
 
+class ImageDimensionsExceededError(VisionAssistError):
+    """Raised when decoded image dimensions or total pixels exceed configured limits."""
+
+    def __init__(
+        self,
+        max_width: int,
+        max_height: int,
+        max_pixels: int,
+        request_id: str | None = None,
+    ) -> None:
+        super().__init__(
+            message=(
+                f"Uploaded image exceeds maximum allowed dimensions ({max_width}x{max_height}) "
+                f"or pixel limit ({max_pixels} pixels)."
+            ),
+            status_code=status.HTTP_400_BAD_REQUEST,
+            error_code="image_dimensions_exceeded",
+            request_id=request_id,
+        )
+
+
+class ServiceBusyError(VisionAssistError):
+    """Raised when process-local analysis concurrency capacity is exhausted."""
+
+    def __init__(
+        self,
+        request_id: str | None = None,
+        retry_after_seconds: int = 5,
+    ) -> None:
+        retry_after = max(1, int(retry_after_seconds))
+        super().__init__(
+            message="Analysis service is currently busy. Please retry shortly.",
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            error_code="service_busy",
+            request_id=request_id,
+            headers={"Retry-After": str(retry_after)},
+        )
+
+
 class ObjectDetectionError(Exception):
     """Raised when YOLO object detection initialization or inference fails."""
 
@@ -133,6 +174,7 @@ def register_exception_handlers(app: FastAPI) -> None:
         )
         return JSONResponse(
             status_code=exc.status_code,
+            headers=exc.headers,
             content={
                 "request_id": request_id,
                 "status": "error",
