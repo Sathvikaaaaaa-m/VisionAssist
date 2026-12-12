@@ -2,17 +2,26 @@
 
 from __future__ import annotations
 
+import asyncio
 import io
+import threading
 from dataclasses import dataclass
 from typing import Any
 
+import httpx
 import numpy as np
 import torch
 from fastapi.testclient import TestClient
 from PIL import Image
 
 from app.core.config import Settings, get_settings
-from app.core.exceptions import ContextFusionError, VLMTimeoutError, VLMUnavailableError
+from app.core.exceptions import (
+    ContextFusionError,
+    VLMError,
+    VLMResponseError,
+    VLMTimeoutError,
+    VLMUnavailableError,
+)
 from app.main import create_app
 from app.modules.context_fusion import ContextFusion
 from app.modules.depth_estimation import DepthEstimator
@@ -762,3 +771,481 @@ def test_analyze_vlm_timeout_returns_partial_success() -> None:
     assert data["analysis"]["scene_description"] is None
     assert data["module_status"]["vlm"]["status"] == "error"
     assert "timed out" in data["module_status"]["vlm"]["error"].lower()
+
+
+# ---------------------------------------------------------------------------
+# Backend hardening sprint regression tests (Tasks A-F)
+# ---------------------------------------------------------------------------
+
+
+def test_analyze_unexpected_context_fusion_exception_preserves_upstream_and_runs_vlm() -> None:
+    """Unexpected ContextFusion errors must degrade gracefully and still allow VLM execution."""
+
+    class _UnexpectedFusionCrash(ContextFusion):
+        def fuse(self, **kwargs: Any) -> dict[str, Any]:
+            raise RuntimeError(r"C:\secret\unexpected crash")
+
+    yolo_stub = _StubYOLO(
+        detections=[([10.0, 20.0, 120.0, 200.0], 0.92, 0, "person")]
+    )
+    ocr_stub = _StubPaddleOCR(
+        texts=["EXIT"],
+        scores=[0.98],
+        boxes=[[20, 30, 90, 60]],
+    )
+    vlm_stub = _StubVLMProvider(description="A person is visible near an EXIT sign.")
+    client = _build_test_client(
+        yolo_model=yolo_stub,
+        ocr_engine=ocr_stub,
+        context_fusion=_UnexpectedFusionCrash(),
+        vlm_provider=vlm_stub,
+    )
+    payload = _make_image_bytes("PNG", 320, 240)
+
+    response = client.post(
+        "/analyze",
+        files={"file": ("scene.png", payload, "image/png")},
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+    AnalyzeResponse.model_validate(data)
+
+    assert data["status"] == "partial_success"
+    assert len(data["analysis"]["objects"]) == 1
+    assert len(data["analysis"]["recognized_text"]) == 1
+    assert data["analysis"]["depth"]["status"] == "success"
+    assert data["analysis"]["context"] is None
+    assert data["module_status"]["context_fusion"] == {
+        "status": "error",
+        "error": "Context fusion module failed during processing.",
+    }
+    assert vlm_stub.calls == 1
+    assert data["module_status"]["vlm"] == {"status": "success", "error": None}
+    assert data["analysis"]["scene_description"] == "A person is visible near an EXIT sign."
+
+
+def test_analyze_vlm_errors_are_sanitized_without_leaking_internals() -> None:
+    """All VLM failure classes must return stable, sanitized messages without leaking details."""
+    cases = [
+        (
+            VLMUnavailableError("http://10.0.0.5:11434/api/chat secret_token=abc123"),
+            "VLM service is unavailable.",
+        ),
+        (
+            VLMTimeoutError("Read timed out from http://internal-host:11434"),
+            "VLM scene description request timed out.",
+        ),
+        (
+            VLMResponseError("Malformed payload with secret=xyz"),
+            "VLM service returned an invalid response.",
+        ),
+        (
+            VLMError(r"C:\secret\prompt.txt leaked"),
+            "VLM scene description failed during processing.",
+        ),
+        (
+            RuntimeError("unexpected exception /var/run/secret"),
+            "VLM scene description failed during processing.",
+        ),
+    ]
+    payload = _make_image_bytes("PNG", 200, 150)
+
+    for exc, expected_error in cases:
+        client = _build_test_client(vlm_provider=_StubVLMProvider(raise_exc=exc))
+        response = client.post(
+            "/analyze",
+            files={"file": ("scene.png", payload, "image/png")},
+        )
+        assert response.status_code == 200
+        data = response.json()
+        AnalyzeResponse.model_validate(data)
+        assert data["status"] == "partial_success"
+        assert data["analysis"]["scene_description"] is None
+        assert data["module_status"]["vlm"] == {
+            "status": "error",
+            "error": expected_error,
+        }
+
+
+def test_analyze_image_dimension_and_pixel_limits_enforced() -> None:
+    """Explicit width, height, and pixel caps reject oversized images before decoding."""
+    custom_settings = Settings(
+        max_image_width=200,
+        max_image_height=150,
+        max_image_pixels=20_000,
+    )
+    client = _build_test_client(settings=custom_settings)
+
+    # Boundary exact fit: 200 * 100 = 20,000 pixels -> allowed
+    ok_payload = _make_image_bytes("PNG", 200, 100)
+    ok_resp = client.post(
+        "/analyze",
+        files={"file": ("ok.png", ok_payload, "image/png")},
+    )
+    assert ok_resp.status_code == 200
+
+    # Exceeds width (201 > 200) even though pixels < 20,000
+    wide_payload = _make_image_bytes("PNG", 201, 50)
+    wide_resp = client.post(
+        "/analyze",
+        files={"file": ("wide.png", wide_payload, "image/png")},
+    )
+    assert wide_resp.status_code == 400
+    assert wide_resp.json()["error_code"] == "image_dimensions_exceeded"
+
+    # Exceeds height (151 > 150) even though pixels < 20,000
+    tall_payload = _make_image_bytes("PNG", 50, 151)
+    tall_resp = client.post(
+        "/analyze",
+        files={"file": ("tall.png", tall_payload, "image/png")},
+    )
+    assert tall_resp.status_code == 400
+    assert tall_resp.json()["error_code"] == "image_dimensions_exceeded"
+
+    # Exceeds pixel count (180 * 140 = 25,200 > 20,000) while width/height individually pass
+    dense_payload = _make_image_bytes("PNG", 180, 140)
+    dense_resp = client.post(
+        "/analyze",
+        files={"file": ("dense.png", dense_payload, "image/png")},
+    )
+    assert dense_resp.status_code == 400
+    assert dense_resp.json()["error_code"] == "image_dimensions_exceeded"
+
+    # Default 8192 width guard rejects ultra-wide image with tiny byte size
+    default_client = _build_test_client()
+    default_wide = _make_image_bytes("PNG", 8200, 8)
+    default_resp = default_client.post(
+        "/analyze",
+        files={"file": ("ultra_wide.png", default_wide, "image/png")},
+    )
+    assert default_resp.status_code == 400
+    assert default_resp.json()["error_code"] == "image_dimensions_exceeded"
+
+
+def test_health_remains_responsive_while_analyze_executes_in_threadpool() -> None:
+    """Blocking synchronous analysis in /analyze must not block GET /health on the event loop."""
+    started = threading.Event()
+    release = threading.Event()
+
+    class _BlockingYOLO(_StubYOLO):
+        def predict(self, **kwargs: Any) -> list[_StubYoloResult]:
+            started.set()
+            assert release.wait(timeout=5.0), "Timed out waiting for test release signal"
+            return super().predict(**kwargs)
+
+    app = create_app(
+        settings=Settings(max_concurrent_analyses=1, analysis_queue_timeout_seconds=0.0),
+        object_detector=ObjectDetector(model_factory=lambda _: _BlockingYOLO()),
+        text_recognizer=TextRecognizer(engine_factory=lambda **_: _StubPaddleOCR()),
+        depth_estimator=DepthEstimator(
+            pipeline_factory=lambda *_: (_StubDepthProcessor(), _StubDepthModel())
+        ),
+        vlm_service=VLMService(settings=Settings(), provider=_StubVLMProvider()),
+    )
+    payload = _make_image_bytes("PNG", 120, 90)
+
+    async def _scenario() -> None:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            analyze_task = asyncio.create_task(
+                client.post(
+                    "/analyze",
+                    files={"file": ("slow.png", payload, "image/png")},
+                )
+            )
+            entered = await asyncio.to_thread(started.wait, 5.0)
+            assert entered, "Analysis did not enter worker thread"
+
+            health_resp = await client.get("/health")
+            assert health_resp.status_code == 200
+            assert health_resp.json()["status"] == "healthy"
+
+            release.set()
+            analyze_resp = await analyze_task
+            assert analyze_resp.status_code == 200
+
+    asyncio.run(_scenario())
+
+
+def test_bounded_concurrency_rejects_excess_and_releases_on_success_and_failure() -> None:
+    """Process-local concurrency limit enforces cap, keeps /health responsive, and releases permits."""
+    started = threading.Event()
+    release = threading.Event()
+    should_fail = False
+
+    class _ControlledYOLO(_StubYOLO):
+        def predict(self, **kwargs: Any) -> list[_StubYoloResult]:
+            started.set()
+            assert release.wait(timeout=5.0), "Timed out waiting for release"
+            if should_fail:
+                raise RuntimeError("Injected inference crash")
+            return super().predict(**kwargs)
+
+    app = create_app(
+        settings=Settings(max_concurrent_analyses=1, analysis_queue_timeout_seconds=0.0),
+        object_detector=ObjectDetector(model_factory=lambda _: _ControlledYOLO()),
+        text_recognizer=TextRecognizer(engine_factory=lambda **_: _StubPaddleOCR()),
+        depth_estimator=DepthEstimator(
+            pipeline_factory=lambda *_: (_StubDepthProcessor(), _StubDepthModel())
+        ),
+        vlm_service=VLMService(settings=Settings(), provider=_StubVLMProvider()),
+    )
+    payload = _make_image_bytes("PNG", 120, 90)
+
+    async def _scenario() -> None:
+        nonlocal should_fail
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            # 1. Occupy sole concurrency slot (with failure injected to test failure release too)
+            should_fail = True
+            first_task = asyncio.create_task(
+                client.post("/analyze", files={"file": ("first.png", payload, "image/png")})
+            )
+            assert await asyncio.to_thread(started.wait, 5.0)
+
+            # 2. Second /analyze exceeds capacity -> 503 service_busy with Retry-After, while /health returns 200
+            busy_resp = await client.post(
+                "/analyze",
+                files={"file": ("busy.png", payload, "image/png")},
+            )
+            assert busy_resp.status_code == 503
+            assert busy_resp.json()["error_code"] == "service_busy"
+            assert busy_resp.headers.get("Retry-After") == "1"
+            assert "X-Request-ID" in busy_resp.headers
+
+            health_resp = await client.get("/health")
+            assert health_resp.status_code == 200
+
+            # 3. Release first (failing) request -> slot must be released
+            release.set()
+            first_resp = await first_task
+            assert first_resp.status_code == 200
+            assert first_resp.json()["status"] == "partial_success"
+            assert app.state.analysis_limiter.active_count == 0
+
+            # 4. Subsequent request succeeds after prior failure released capacity
+            should_fail = False
+            next_resp = await client.post(
+                "/analyze",
+                files={"file": ("after_fail.png", payload, "image/png")},
+            )
+            assert next_resp.status_code == 200
+            assert next_resp.json()["status"] == "success"
+            assert app.state.analysis_limiter.active_count == 0
+
+    asyncio.run(_scenario())
+
+
+def test_bounded_concurrency_allows_configured_parallel_slots() -> None:
+    """Configured max_concurrent_analyses=2 permits two concurrent analyses and rejects the third."""
+    both_started = threading.Barrier(2, timeout=5.0)
+    two_ready = threading.Event()
+    release = threading.Event()
+    active_lock = threading.Lock()
+    active_in_yolo = 0
+    max_observed = 0
+
+    class _ParallelProbeYOLO(_StubYOLO):
+        def predict(self, **kwargs: Any) -> list[_StubYoloResult]:
+            nonlocal active_in_yolo, max_observed
+            with active_lock:
+                active_in_yolo += 1
+                max_observed = max(max_observed, active_in_yolo)
+            if both_started.wait() == 0:
+                two_ready.set()
+            assert release.wait(timeout=5.0)
+            with active_lock:
+                active_in_yolo -= 1
+            return super().predict(**kwargs)
+
+    app = create_app(
+        settings=Settings(max_concurrent_analyses=2, analysis_queue_timeout_seconds=0.05),
+        object_detector=ObjectDetector(model_factory=lambda _: _ParallelProbeYOLO()),
+        text_recognizer=TextRecognizer(engine_factory=lambda **_: _StubPaddleOCR()),
+        depth_estimator=DepthEstimator(
+            pipeline_factory=lambda *_: (_StubDepthProcessor(), _StubDepthModel())
+        ),
+        vlm_service=VLMService(settings=Settings(), provider=_StubVLMProvider()),
+    )
+    payload = _make_image_bytes("PNG", 120, 90)
+
+    async def _scenario() -> None:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            t1 = asyncio.create_task(
+                client.post("/analyze", files={"file": ("one.png", payload, "image/png")})
+            )
+            t2 = asyncio.create_task(
+                client.post("/analyze", files={"file": ("two.png", payload, "image/png")})
+            )
+
+            assert await asyncio.to_thread(two_ready.wait, 5.0)
+
+            third_resp = await client.post(
+                "/analyze",
+                files={"file": ("three.png", payload, "image/png")},
+            )
+            assert third_resp.status_code == 503
+            assert third_resp.json()["error_code"] == "service_busy"
+
+            release.set()
+            r1, r2 = await asyncio.gather(t1, t2)
+            assert r1.status_code == 200
+            assert r2.status_code == 200
+            assert max_observed == 2
+            assert app.state.analysis_limiter.active_count == 0
+
+    asyncio.run(_scenario())
+
+
+def test_service_busy_retry_after_header_for_default_timeout_and_absent_on_400(
+    monkeypatch: Any,
+) -> None:
+    """Default 5s queue timeout emits Retry-After: 5 on 503 while 400 omits Retry-After."""
+    import app.core.concurrency as concurrency_mod
+
+    settings = Settings()
+    assert settings.analysis_queue_timeout_seconds == 5.0
+
+    async def _immediate_timeout(coro: Any, timeout: float | None = None) -> Any:
+        coro.close()
+        raise TimeoutError
+
+    monkeypatch.setattr(concurrency_mod.asyncio, "wait_for", _immediate_timeout)
+
+    app = create_app(
+        settings=settings,
+        object_detector=ObjectDetector(model_factory=lambda _: _StubYOLO()),
+        text_recognizer=TextRecognizer(engine_factory=lambda **_: _StubPaddleOCR()),
+        depth_estimator=DepthEstimator(
+            pipeline_factory=lambda *_: (_StubDepthProcessor(), _StubDepthModel())
+        ),
+        vlm_service=VLMService(settings=settings, provider=_StubVLMProvider()),
+    )
+    client = TestClient(app)
+
+    busy_resp = client.post(
+        "/analyze",
+        files={"file": ("busy.png", _make_image_bytes("PNG", 64, 64), "image/png")},
+    )
+    assert busy_resp.status_code == 503
+    assert busy_resp.headers.get("Retry-After") == "5"
+    assert "X-Request-ID" in busy_resp.headers
+    busy_body = busy_resp.json()
+    assert busy_body["status"] == "error"
+    assert busy_body["error_code"] == "service_busy"
+    assert busy_body["request_id"] == busy_resp.headers["X-Request-ID"]
+
+    monkeypatch.undo()
+    bad_resp = client.post(
+        "/analyze",
+        files={"file": ("empty.png", b"", "image/png")},
+    )
+    assert bad_resp.status_code == 400
+    assert "Retry-After" not in bad_resp.headers
+
+
+def test_queued_request_waits_while_health_responds_and_succeeds_after_release() -> None:
+    """Queued request waits asynchronously, /health responds, and slot passes cleanly on release."""
+    first_started = threading.Event()
+    first_release = threading.Event()
+    second_started = threading.Event()
+    call_lock = threading.Lock()
+    call_count = 0
+
+    class _SequentialQueueYOLO(_StubYOLO):
+        def predict(self, **kwargs: Any) -> list[_StubYoloResult]:
+            nonlocal call_count
+            with call_lock:
+                call_count += 1
+                current = call_count
+            if current == 1:
+                first_started.set()
+                assert first_release.wait(timeout=5.0), "Timed out waiting to release first call"
+            elif current == 2:
+                second_started.set()
+            return super().predict(**kwargs)
+
+    app = create_app(
+        settings=Settings(max_concurrent_analyses=1, analysis_queue_timeout_seconds=5.0),
+        object_detector=ObjectDetector(model_factory=lambda _: _SequentialQueueYOLO()),
+        text_recognizer=TextRecognizer(engine_factory=lambda **_: _StubPaddleOCR()),
+        depth_estimator=DepthEstimator(
+            pipeline_factory=lambda *_: (_StubDepthProcessor(), _StubDepthModel())
+        ),
+        vlm_service=VLMService(settings=Settings(), provider=_StubVLMProvider()),
+    )
+    payload = _make_image_bytes("PNG", 120, 90)
+
+    async def _scenario() -> None:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            # 1. First request acquires the sole concurrency slot
+            first_task = asyncio.create_task(
+                client.post("/analyze", files={"file": ("first.png", payload, "image/png")})
+            )
+            assert await asyncio.to_thread(first_started.wait, 5.0)
+
+            # 2. Second request enters acquire_slot and waits asynchronously
+            second_task = asyncio.create_task(
+                client.post("/analyze", files={"file": ("second.png", payload, "image/png")})
+            )
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+            assert not second_task.done()
+
+            # 3. /health responds immediately while first runs and second waits
+            health_resp = await client.get("/health")
+            assert health_resp.status_code == 200
+            assert health_resp.json()["status"] == "healthy"
+
+            # 4. First finishes and releases the slot -> second acquires and succeeds
+            first_release.set()
+            r1, r2 = await asyncio.gather(first_task, second_task)
+            assert r1.status_code == 200
+            assert r2.status_code == 200
+            assert second_started.is_set()
+            assert call_count == 2
+            assert app.state.analysis_limiter.active_count == 0
+
+    asyncio.run(_scenario())
+
+
+def test_fastapi_lifespan_initializes_and_cleans_up_limiter_and_vlm() -> None:
+    """FastAPI lifespan initializes limiter on startup and closes limiter + VLM on shutdown."""
+
+    class _ClosableVLMProvider(_StubVLMProvider):
+        def __init__(self) -> None:
+            super().__init__()
+            self.closed = False
+
+        def close(self) -> None:
+            self.closed = True
+
+    vlm_provider = _ClosableVLMProvider()
+    app = create_app(
+        settings=Settings(max_concurrent_analyses=1, analysis_queue_timeout_seconds=5.0),
+        object_detector=ObjectDetector(model_factory=lambda _: _StubYOLO()),
+        text_recognizer=TextRecognizer(engine_factory=lambda **_: _StubPaddleOCR()),
+        depth_estimator=DepthEstimator(
+            pipeline_factory=lambda *_: (_StubDepthProcessor(), _StubDepthModel())
+        ),
+        vlm_service=VLMService(settings=Settings(), provider=vlm_provider),
+    )
+
+    assert app.state.analysis_limiter._semaphore is None
+    assert not vlm_provider.closed
+
+    with TestClient(app) as client:
+        assert app.state.analysis_limiter._semaphore is not None
+        assert app.state.analysis_limiter._bound_loop is not None
+        assert not vlm_provider.closed
+
+        resp = client.get("/health")
+        assert resp.status_code == 200
+
+    assert app.state.analysis_limiter._semaphore is None
+    assert app.state.analysis_limiter._bound_loop is None
+    assert app.state.analysis_limiter.active_count == 0
+    assert vlm_provider.closed

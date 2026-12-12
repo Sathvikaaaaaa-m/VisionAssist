@@ -49,6 +49,9 @@ class Settings(BaseModel):
     )
 
     max_upload_size_mb: int = Field(default=10, ge=1, le=100)
+    max_image_pixels: int = Field(default=25_000_000, ge=10_000, le=100_000_000)
+    max_image_width: int = Field(default=8192, ge=64, le=32768)
+    max_image_height: int = Field(default=8192, ge=64, le=32768)
     allowed_content_types: tuple[str, ...] = (
         "image/jpeg",
         "image/jpg",
@@ -71,8 +74,10 @@ class Settings(BaseModel):
     ocr_use_textline_orientation: bool = Field(default=False)
     ocr_min_confidence: float = Field(default=0.0, ge=0.0, le=1.0)
 
-    # Model initialization lifecycle
+    # Model initialization lifecycle and concurrency
     eager_load_models: bool = Field(default=False)
+    max_concurrent_analyses: int = Field(default=1, ge=1, le=8)
+    analysis_queue_timeout_seconds: float = Field(default=5.0, ge=0.0, le=300.0)
 
     # Phase 3: Depth Anything V2 Small (CPU-only)
     depth_model_name: str = Field(default="depth-anything/Depth-Anything-V2-Small-hf")
@@ -176,6 +181,9 @@ class Settings(BaseModel):
             port=int(os.getenv("PORT", "8000")),
             cors_origins=_parse_csv(os.getenv("CORS_ORIGINS"), default_origins),
             max_upload_size_mb=int(os.getenv("MAX_UPLOAD_SIZE_MB", "10")),
+            max_image_pixels=int(os.getenv("MAX_IMAGE_PIXELS", "25000000")),
+            max_image_width=int(os.getenv("MAX_IMAGE_WIDTH", "8192")),
+            max_image_height=int(os.getenv("MAX_IMAGE_HEIGHT", "8192")),
             yolo_model_path=os.getenv("YOLO_MODEL_PATH", "yolo11n.pt"),
             yolo_confidence_threshold=float(os.getenv("YOLO_CONFIDENCE_THRESHOLD", "0.25")),
             yolo_device=os.getenv("YOLO_DEVICE", "cpu"),
@@ -191,6 +199,10 @@ class Settings(BaseModel):
             ),
             ocr_min_confidence=float(os.getenv("OCR_MIN_CONFIDENCE", "0.0")),
             eager_load_models=_parse_bool(os.getenv("EAGER_LOAD_MODELS"), default=False),
+            max_concurrent_analyses=int(os.getenv("MAX_CONCURRENT_ANALYSES", "1")),
+            analysis_queue_timeout_seconds=float(
+                os.getenv("ANALYSIS_QUEUE_TIMEOUT_SECONDS", "5.0")
+            ),
             depth_model_name=os.getenv(
                 "DEPTH_MODEL_NAME", "depth-anything/Depth-Anything-V2-Small-hf"
             ),
