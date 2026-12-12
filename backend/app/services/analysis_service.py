@@ -17,6 +17,7 @@ from app.core.exceptions import (
     ContextFusionError,
     DepthEstimationError,
     EmptyFileError,
+    ImageDimensionsExceededError,
     InvalidImageError,
     ObjectDetectionError,
     OCRError,
@@ -448,71 +449,6 @@ class AnalysisService:
                 ),
                 elapsed_ms,
             )
-
-    def _run_vlm(
-        self,
-        *,
-        image_bytes: bytes,
-        context: ContextFusionResult | None,
-        request_id: str,
-    ) -> tuple[str | None, ModuleExecutionStatus, float | None]:
-        """Run VLM scene description with isolated failure handling."""
-        if not self._settings.vlm_enabled or self._vlm_service is None:
-            return None, ModuleExecutionStatus(status="disabled", error=None), None
-
-        start = time.perf_counter()
-        try:
-            result = self._vlm_service.describe_scene(
-                image_bytes=image_bytes,
-                scene_context=context.model_dump() if context is not None else None,
-            )
-            return (
-                result.description,
-                ModuleExecutionStatus(status="success", error=None),
-                result.elapsed_ms,
-            )
-        except VLMTimeoutError:
-            elapsed_ms = round((time.perf_counter() - start) * 1000.0, 2)
-            logger.warning(
-                "VLM module timed out",
-                extra={"request_id": request_id, "vlm_ms": elapsed_ms},
-            )
-            return (
-                None,
-                ModuleExecutionStatus(
-                    status="error",
-                    error="VLM scene description request timed out.",
-                ),
-                elapsed_ms,
-            )
-        except (VLMUnavailableError, VLMResponseError, VLMError) as exc:
-            elapsed_ms = round((time.perf_counter() - start) * 1000.0, 2)
-            logger.warning(
-                "VLM module failed",
-                extra={"request_id": request_id, "vlm_ms": elapsed_ms},
-            )
-            return (
-                None,
-                ModuleExecutionStatus(
-                    status="error",
-                    error=str(exc),
-                ),
-                elapsed_ms,
-            )
-        except Exception:
-            elapsed_ms = round((time.perf_counter() - start) * 1000.0, 2)
-            logger.exception(
-                "Unexpected error in VLM module",
-                extra={"request_id": request_id, "vlm_ms": elapsed_ms},
-            )
-            return (
-                None,
-                ModuleExecutionStatus(
-                    status="error",
-                    error="VLM scene description failed during processing.",
-                ),
-                elapsed_ms,
-            )
         except Exception:
             elapsed_ms = round((time.perf_counter() - start) * 1000.0, 2)
             logger.exception(
@@ -535,7 +471,7 @@ class AnalysisService:
         context: ContextFusionResult | None,
         request_id: str,
     ) -> tuple[str | None, ModuleExecutionStatus, float | None]:
-        """Run VLM scene description with isolated failure handling."""
+        """Run VLM scene description with isolated, sanitized failure handling."""
         if not self._settings.vlm_enabled or self._vlm_service is None:
             return None, ModuleExecutionStatus(status="disabled", error=None), None
 
@@ -564,7 +500,35 @@ class AnalysisService:
                 ),
                 elapsed_ms,
             )
-        except (VLMUnavailableError, VLMResponseError, VLMError) as exc:
+        except VLMUnavailableError:
+            elapsed_ms = round((time.perf_counter() - start) * 1000.0, 2)
+            logger.warning(
+                "VLM provider unavailable",
+                extra={"request_id": request_id, "vlm_ms": elapsed_ms},
+            )
+            return (
+                None,
+                ModuleExecutionStatus(
+                    status="error",
+                    error="VLM service is unavailable.",
+                ),
+                elapsed_ms,
+            )
+        except VLMResponseError:
+            elapsed_ms = round((time.perf_counter() - start) * 1000.0, 2)
+            logger.warning(
+                "VLM returned invalid response",
+                extra={"request_id": request_id, "vlm_ms": elapsed_ms},
+            )
+            return (
+                None,
+                ModuleExecutionStatus(
+                    status="error",
+                    error="VLM service returned an invalid response.",
+                ),
+                elapsed_ms,
+            )
+        except VLMError:
             elapsed_ms = round((time.perf_counter() - start) * 1000.0, 2)
             logger.warning(
                 "VLM module failed",
@@ -574,7 +538,7 @@ class AnalysisService:
                 None,
                 ModuleExecutionStatus(
                     status="error",
-                    error=str(exc),
+                    error="VLM scene description failed during processing.",
                 ),
                 elapsed_ms,
             )
@@ -615,6 +579,22 @@ class AnalysisService:
                 request_id=request_id,
             )
 
+    def _validate_dimensions(self, width: int, height: int, request_id: str) -> None:
+        """Reject images with invalid or excessive dimensions before decoding pixels."""
+        if width <= 0 or height <= 0:
+            raise InvalidImageError(request_id=request_id)
+        if (
+            width > self._settings.max_image_width
+            or height > self._settings.max_image_height
+            or (width * height) > self._settings.max_image_pixels
+        ):
+            raise ImageDimensionsExceededError(
+                max_width=self._settings.max_image_width,
+                max_height=self._settings.max_image_height,
+                max_pixels=self._settings.max_image_pixels,
+                request_id=request_id,
+            )
+
     def _decode_and_validate_image(
         self,
         image_bytes: bytes,
@@ -623,7 +603,27 @@ class AnalysisService:
         """Decode image bytes with Pillow and OpenCV to confirm format and integrity."""
         try:
             with Image.open(io.BytesIO(image_bytes)) as img:
+                detected_format = (img.format or "").upper()
+                width, height = img.size
+                if detected_format not in self._settings.allowed_image_formats:
+                    raise UnsupportedMediaTypeError(
+                        message=(
+                            f"Unsupported decoded image format '{detected_format or 'unknown'}'. "
+                            "Allowed formats: JPEG, PNG, WEBP."
+                        ),
+                        request_id=request_id,
+                    )
+                self._validate_dimensions(width, height, request_id)
                 img.verify()
+        except (UnsupportedMediaTypeError, ImageDimensionsExceededError, InvalidImageError):
+            raise
+        except Image.DecompressionBombError as exc:
+            raise ImageDimensionsExceededError(
+                max_width=self._settings.max_image_width,
+                max_height=self._settings.max_image_height,
+                max_pixels=self._settings.max_image_pixels,
+                request_id=request_id,
+            ) from exc
         except (UnidentifiedImageError, OSError, SyntaxError, ValueError) as exc:
             raise InvalidImageError(request_id=request_id) from exc
 
@@ -632,17 +632,15 @@ class AnalysisService:
                 img.load()
                 detected_format = (img.format or "").upper()
                 width, height = img.size
+        except Image.DecompressionBombError as exc:
+            raise ImageDimensionsExceededError(
+                max_width=self._settings.max_image_width,
+                max_height=self._settings.max_image_height,
+                max_pixels=self._settings.max_image_pixels,
+                request_id=request_id,
+            ) from exc
         except (UnidentifiedImageError, OSError, SyntaxError, ValueError) as exc:
             raise InvalidImageError(request_id=request_id) from exc
-
-        if detected_format not in self._settings.allowed_image_formats:
-            raise UnsupportedMediaTypeError(
-                message=(
-                    f"Unsupported decoded image format '{detected_format or 'unknown'}'. "
-                    "Allowed formats: JPEG, PNG, WEBP."
-                ),
-                request_id=request_id,
-            )
 
         np_buffer = np.frombuffer(image_bytes, dtype=np.uint8)
         decoded_cv = cv2.imdecode(np_buffer, cv2.IMREAD_COLOR)

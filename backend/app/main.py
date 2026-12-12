@@ -12,6 +12,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.routes import router as api_router
+from app.core.concurrency import AnalysisConcurrencyLimiter
 from app.core.config import Settings, get_settings
 from app.core.exceptions import register_exception_handlers
 from app.modules.context_fusion import ContextFusion
@@ -107,14 +108,20 @@ def create_app(
         context_fusion=fusion,
         vlm_service=active_vlm_service,
     )
+    analysis_limiter = AnalysisConcurrencyLimiter(
+        max_concurrent=active_settings.max_concurrent_analyses,
+        timeout_seconds=active_settings.analysis_queue_timeout_seconds,
+    )
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
+        analysis_limiter.initialize()
         if active_settings.eager_load_models:
             analysis_service.preload_models()
         try:
             yield
         finally:
+            analysis_limiter.close()
             if active_vlm_service is not None:
                 active_vlm_service.close()
 
@@ -131,6 +138,8 @@ def create_app(
     application.state.context_fusion = fusion
     application.state.vlm_service = active_vlm_service
     application.state.analysis_service = analysis_service
+    application.state.analysis_limiter = analysis_limiter
+    application.state.settings = active_settings
 
     application.add_middleware(
         CORSMiddleware,
