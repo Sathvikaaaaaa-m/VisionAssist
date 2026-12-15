@@ -1,31 +1,17 @@
 import 'package:go_router/go_router.dart';
 
 import '../features/home/home_screen.dart';
+import '../features/image_acquisition/image_acquisition_screen.dart';
+import '../shared/models/image_input.dart';
+import 'app_routes.dart';
 
-/// Centralized route path constants for VisionAssist.
-///
-/// Used across features to avoid hardcoded route path strings when navigating
-/// with `GoRouter`. Feature screens for non-home routes are wired in later
-/// milestones.
-abstract final class AppRoutes {
-  /// Initial landing screen and primary action hub (`/`).
-  static const String home = '/';
+export 'app_routes.dart';
 
-  /// First-run welcome, accessibility guidance, and permission onboarding flow.
-  static const String onboarding = '/onboarding';
-
-  /// Camera preview and image capture workflow.
-  static const String camera = '/camera';
-
-  /// Device gallery image selection workflow.
-  static const String gallery = '/gallery';
-
-  /// AI scene analysis progress, results, and spoken description screen.
-  static const String analysis = '/analysis';
-
-  /// Speech, accessibility, and application preferences screen.
-  static const String settings = '/settings';
-}
+/// Destinations reachable from the home screen. Others show placeholder text.
+const Set<String> _availableHomeRoutes = <String>{
+  AppRoutes.camera,
+  AppRoutes.gallery,
+};
 
 /// Builds the application's GoRouter configuration.
 GoRouter createAppRouter() {
@@ -35,7 +21,26 @@ GoRouter createAppRouter() {
       GoRoute(
         path: AppRoutes.home,
         name: 'home',
-        builder: (context, state) => const HomeScreen(),
+        builder: (context, state) => HomeScreen(
+          availableRoutes: _availableHomeRoutes,
+          onNavigate: (route) => context.push(route),
+        ),
+      ),
+      GoRoute(
+        path: AppRoutes.camera,
+        name: 'camera',
+        builder: (context, state) => ImageAcquisitionScreen(
+          source: ImageSourceType.camera,
+          onExit: () => context.go(AppRoutes.home),
+        ),
+      ),
+      GoRoute(
+        path: AppRoutes.gallery,
+        name: 'gallery',
+        builder: (context, state) => ImageAcquisitionScreen(
+          source: ImageSourceType.gallery,
+          onExit: () => context.go(AppRoutes.home),
+        ),
       ),
     ],
   );

@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../../app/router.dart';
+import '../../app/app_routes.dart';
 import '../../core/constants/app_spacing.dart';
 import '../../shared/widgets/app_scaffold.dart';
 import '../../shared/widgets/app_section_card.dart';
@@ -9,11 +9,15 @@ import '../../shared/widgets/secondary_action_button.dart';
 
 /// Accessible home screen action hub for VisionAssist.
 class HomeScreen extends StatelessWidget {
-  const HomeScreen({super.key, this.onNavigate});
+  const HomeScreen({super.key, this.onNavigate, this.availableRoutes});
 
   /// Optional navigation callback invoked with an [AppRoutes] path when an
   /// action is selected. When `null`, displays placeholder feedback safely.
   final ValueChanged<String>? onNavigate;
+
+  /// Routes that [onNavigate] can open. Any other route shows placeholder
+  /// feedback. When `null`, every route is passed to [onNavigate].
+  final Set<String>? availableRoutes;
 
   static const Map<String, String> _placeholderMessages = <String, String>{
     AppRoutes.camera: 'Camera analysis will be available in a future update.',
@@ -23,7 +27,8 @@ class HomeScreen extends StatelessWidget {
   };
 
   void _handleRouteAction(BuildContext context, String route) {
-    if (onNavigate != null) {
+    final isAvailable = availableRoutes?.contains(route) ?? true;
+    if (onNavigate != null && isAvailable) {
       onNavigate!(route);
       return;
     }

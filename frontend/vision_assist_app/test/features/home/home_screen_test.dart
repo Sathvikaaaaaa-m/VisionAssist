@@ -166,6 +166,33 @@ void main() {
     );
 
     testWidgets(
+      'shows placeholder feedback for routes that are not available',
+      (WidgetTester tester) async {
+        final navigatedRoutes = <String>[];
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.lightTheme,
+            home: HomeScreen(
+              onNavigate: navigatedRoutes.add,
+              availableRoutes: const {AppRoutes.camera},
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('Start Camera Analysis'));
+        await tester.tap(find.byTooltip('Settings'));
+        await tester.pumpAndSettle();
+
+        expect(navigatedRoutes, <String>[AppRoutes.camera]);
+        expect(
+          find.text('Settings will be available in a future update.'),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
       'renders cleanly in dark theme under 2.5x text scaling on phone width',
       (WidgetTester tester) async {
         tester.view.physicalSize = const Size(360, 640);
