@@ -60,7 +60,8 @@ class ImageReadyError {
   const ImageReadyError({
     required this.title,
     required this.message,
-    required this.canResubmit,
+    this.canResubmit = false,
+    this.canAnalyze = false,
   });
 
   final String title;
@@ -68,6 +69,9 @@ class ImageReadyError {
 
   /// Whether retrying means submitting the same image again.
   final bool canResubmit;
+
+  /// Whether the image is still usable, although another action failed.
+  final bool canAnalyze;
 }
 
 /// The image is being uploaded and analyzed.

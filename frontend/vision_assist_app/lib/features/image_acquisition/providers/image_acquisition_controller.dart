@@ -172,7 +172,12 @@ class ImageAcquisitionController extends Notifier<ImageAcquisitionState> {
       }
       state = AnalysisComplete(image, response);
     } on ApiException catch (exc) {
-      _failSubmission(operation, image, exc.message);
+      _failSubmission(
+        operation,
+        image,
+        _submissionMessage(exc),
+        canResubmit: _canResubmit(exc),
+      );
     } catch (_) {
       _failSubmission(
         operation,
@@ -281,19 +286,44 @@ class ImageAcquisitionController extends Notifier<ImageAcquisitionState> {
             error: ImageReadyError(
               title: title,
               message: message,
-              canResubmit: false,
+              canAnalyze: true,
             ),
           );
   }
 
-  void _failSubmission(int operation, ImageInput image, String message) {
+  /// Sending the same image again cannot fix a rejected image or request.
+  bool _canResubmit(ApiException exc) {
+    return switch (exc) {
+      RequestValidationException() => false,
+      HttpApiException(:final statusCode) =>
+        statusCode == null || statusCode >= 500 || statusCode == 429,
+      _ => true,
+    };
+  }
+
+  String _submissionMessage(ApiException exc) {
+    final seconds = exc.retryAfter?.inSeconds;
+    if (seconds == null || seconds == 0) {
+      return exc.message;
+    }
+    final unit = seconds == 1 ? 'second' : 'seconds';
+    return 'The analysis service is busy. Wait about $seconds $unit, then try '
+        'again.';
+  }
+
+  void _failSubmission(
+    int operation,
+    ImageInput image,
+    String message, {
+    bool canResubmit = true,
+  }) {
     if (!_isCurrent(operation)) return;
     state = ImageReady(
       image,
       error: ImageReadyError(
         title: 'Analysis failed',
         message: message,
-        canResubmit: true,
+        canResubmit: canResubmit,
       ),
     );
   }

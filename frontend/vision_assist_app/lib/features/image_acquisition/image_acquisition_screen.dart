@@ -4,16 +4,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/constants/app_spacing.dart';
-import '../../shared/models/analyze_response.dart';
 import '../../shared/models/image_input.dart';
 import '../../shared/widgets/app_scaffold.dart';
-import '../../shared/widgets/app_section_card.dart';
 import '../../shared/widgets/empty_state_view.dart';
 import '../../shared/widgets/error_state_view.dart';
 import '../../shared/widgets/image_preview_container.dart';
 import '../../shared/widgets/loading_state_view.dart';
 import '../../shared/widgets/primary_action_button.dart';
 import '../../shared/widgets/secondary_action_button.dart';
+import '../analysis/analysis_results_screen.dart';
 import 'data/camera_gateway.dart';
 import 'providers/image_acquisition_controller.dart';
 import 'providers/image_acquisition_state.dart';
@@ -106,9 +105,11 @@ class _ImageAcquisitionScreenState
           ],
         ),
       ),
-      AnalysisComplete(:final image, :final response) => _buildComplete(
-        image,
-        response,
+      AnalysisComplete(:final image, :final response) => AnalysisResultsScreen(
+        response: response,
+        imagePath: image.filePath,
+        onAnalyzeAnother: () => _controller.start(widget.source),
+        onExit: _discard,
       ),
     };
   }
@@ -206,7 +207,7 @@ class _ImageAcquisitionScreenState
               ),
             ),
           const SizedBox(height: AppSpacing.md),
-          if (!canResubmit) ...[
+          if (error == null || error.canAnalyze) ...[
             PrimaryActionButton(
               label: 'Analyze Image',
               icon: Icons.auto_awesome_outlined,
@@ -231,41 +232,6 @@ class _ImageAcquisitionScreenState
             label: 'Discard Image',
             icon: Icons.delete_outline,
             semanticHint: 'Removes this image and returns home',
-            onPressed: _discard,
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildComplete(ImageInput image, AnalyzeResponse response) {
-    return AppScaffold(
-      title: 'Analysis Complete',
-      body: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          ImagePreviewContainer(imagePath: image.filePath),
-          const SizedBox(height: AppSpacing.md),
-          AppSectionCard(
-            title: 'Scene description',
-            child: Semantics(
-              container: true,
-              liveRegion: true,
-              child: Text(
-                response.analysis.sceneDescription ?? response.message,
-              ),
-            ),
-          ),
-          const SizedBox(height: AppSpacing.md),
-          PrimaryActionButton(
-            label: 'Analyze Another Image',
-            icon: Icons.refresh,
-            onPressed: () => _controller.start(widget.source),
-          ),
-          const SizedBox(height: AppSpacing.md),
-          SecondaryActionButton(
-            label: 'Discard and Go Home',
-            icon: Icons.delete_outline,
             onPressed: _discard,
           ),
         ],
