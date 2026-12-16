@@ -237,6 +237,19 @@ void main() {
       expect(error?.canResubmit, isTrue);
     });
 
+    test('allows retrying HTTP 408 request timeouts', () async {
+      await controller.pickFromGallery();
+      repository.error = const HttpApiException(
+        statusCode: 408,
+        errorCode: 'request_timeout',
+        message: 'Timed out.',
+      );
+      await controller.submit();
+
+      final error = (state() as ImageReady).error;
+      expect(error?.canResubmit, isTrue);
+    });
+
     test('does not offer to resend an image the server rejected', () async {
       await controller.pickFromGallery();
       repository.error = const HttpApiException(

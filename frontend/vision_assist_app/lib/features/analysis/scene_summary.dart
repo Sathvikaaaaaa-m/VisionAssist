@@ -89,7 +89,10 @@ class SceneSummary {
             confidence: item.confidence,
             category: item.relativeDepth?.category,
             position: item.imagePosition,
-            texts: [for (final text in item.associatedText) text.text],
+            texts: [
+              for (final text in item.associatedText)
+                if (text.text.trim().isNotEmpty) text.text.trim(),
+            ],
           ),
       ];
     }

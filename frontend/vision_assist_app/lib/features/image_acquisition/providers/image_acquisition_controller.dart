@@ -296,7 +296,10 @@ class ImageAcquisitionController extends Notifier<ImageAcquisitionState> {
     return switch (exc) {
       RequestValidationException() => false,
       HttpApiException(:final statusCode) =>
-        statusCode == null || statusCode >= 500 || statusCode == 429,
+        statusCode == null ||
+            statusCode >= 500 ||
+            statusCode == 408 ||
+            statusCode == 429,
       _ => true,
     };
   }

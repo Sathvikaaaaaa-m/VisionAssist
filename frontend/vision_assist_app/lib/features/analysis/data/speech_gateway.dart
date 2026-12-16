@@ -70,7 +70,14 @@ class FlutterTtsSpeechGateway implements SpeechGateway {
   }
 
   @override
-  Future<void> pause() => _guard(() async => await _tts.pause());
+  Future<void> pause() => _guard(() async {
+    if (await _tts.pause() != 1) {
+      throw const SpeechException(
+        'Pause is not supported by the text-to-speech engine on this device. '
+        'Use Stop to silence speech.',
+      );
+    }
+  });
 
   @override
   Future<void> stop() => _guard(() async => await _tts.stop());

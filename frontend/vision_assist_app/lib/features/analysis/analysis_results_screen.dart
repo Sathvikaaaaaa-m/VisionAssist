@@ -90,13 +90,15 @@ class _AnalysisResultsScreenState extends ConsumerState<AnalysisResultsScreen> {
             ),
             gap,
           ],
-          if (summary.isEmpty)
+          if (summary.isEmpty) ...[
             const EmptyStateView(
               title: 'Nothing was recognized',
               description:
                   'Try another photo with more light or a closer view.',
               icon: Icons.image_search_outlined,
             ),
+            gap,
+          ],
           if (summary.objects.isNotEmpty) ...[
             AppSectionCard(
               title: 'Objects (${summary.objects.length})',
@@ -165,6 +167,7 @@ class _SpeechControls extends ConsumerWidget {
         title: 'Speech problem',
         message: speech.errorMessage ?? '',
         onRetry: () => controller.play(text),
+        padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
       );
     }
 

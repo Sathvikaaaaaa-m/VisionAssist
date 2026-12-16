@@ -107,4 +107,27 @@ void main() {
         'a' * 5000;
     expect(summarize(json).description.length, lessThan(4000));
   });
+
+  test('ignores blank associated text entries on fused objects', () {
+    final json = successJson();
+    final context =
+        (json['analysis'] as Map<String, dynamic>)['context']
+            as Map<String, dynamic>;
+    final objects = context['objects'] as List<dynamic>;
+    final firstObj = objects.first as Map<String, dynamic>;
+    final associated = firstObj['associated_text'] as List<dynamic>;
+    associated.add(<String, dynamic>{
+      'text': '   ',
+      'confidence': 0.5,
+      'bounding_box': <String, dynamic>{'x1': 0, 'y1': 0, 'x2': 1, 'y2': 1},
+      'association_method': 'overlap',
+      'association_confidence': 0.5,
+    });
+
+    final summary = summarize(json);
+    expect(
+      summary.objects.first.details,
+      'At middle depth, in the center of the image, 94% confidence, text: EMT',
+    );
+  });
 }
