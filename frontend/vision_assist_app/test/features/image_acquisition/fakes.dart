@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:dio/dio.dart' show CancelToken;
 import 'package:flutter/widgets.dart';
 
 import 'package:vision_assist_app/features/analysis/data/analysis_repository.dart';
@@ -110,7 +111,10 @@ class FakeAnalysisRepository implements AnalysisRepository {
   Completer<void>? gate;
 
   @override
-  Future<AnalyzeResponse> analyzeImage(ImageInput input) async {
+  Future<AnalyzeResponse> analyzeImage(
+    ImageInput input, {
+    CancelToken? cancelToken,
+  }) async {
     submitted.add(input);
     await gate?.future;
     final analyzeError = error;

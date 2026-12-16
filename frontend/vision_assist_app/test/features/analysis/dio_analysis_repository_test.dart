@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -508,6 +509,77 @@ void main() {
         ),
       );
     });
+
+    test('19. does not send a request when already cancelled', () async {
+      var requests = 0;
+      final repo = buildRepo((_, _) async {
+        requests++;
+        return _jsonResponse(_validAnalyzePayload());
+      });
+      final cancelToken = CancelToken()..cancel();
+
+      await expectLater(
+        repo.analyzeImage(validInput(), cancelToken: cancelToken),
+        throwsA(isA<RequestCancelledException>()),
+      );
+      expect(requests, 0);
+    });
+
+    test('20. reports cancellation even if the image was deleted', () async {
+      final repo = buildRepo((_, _) async {
+        fail('Should not hit network after cancellation');
+      });
+      final input = validInput();
+      final cancelToken = CancelToken()..cancel();
+      sampleImageFile.deleteSync();
+
+      await expectLater(
+        repo.analyzeImage(input, cancelToken: cancelToken),
+        throwsA(isA<RequestCancelledException>()),
+      );
+    });
+
+    test('21. cancels an in-flight request without retrying', () async {
+      var requests = 0;
+      final requestStarted = Completer<void>();
+      final response = Completer<ResponseBody>();
+      final repo = buildRepo((_, _) {
+        requests++;
+        requestStarted.complete();
+        return response.future;
+      });
+      final cancelToken = CancelToken();
+
+      final expectation = expectLater(
+        repo.analyzeImage(validInput(), cancelToken: cancelToken),
+        throwsA(isA<RequestCancelledException>()),
+      );
+      await requestStarted.future;
+      cancelToken.cancel();
+      await expectation;
+
+      // A late response must not revive or resubmit the request.
+      response.complete(_jsonResponse(_validAnalyzePayload()));
+      await pumpEventQueue();
+      expect(requests, 1);
+    });
+
+    test('22. completes normally when the token is not cancelled', () async {
+      late _MockHttpClientAdapter adapter;
+      final repo = buildRepo(
+        (_, _) async => _jsonResponse(_validAnalyzePayload()),
+        wrapAdapter: (handler) => adapter = _MockHttpClientAdapter(handler),
+      );
+      final cancelToken = CancelToken();
+
+      final result = await repo.analyzeImage(
+        validInput(),
+        cancelToken: cancelToken,
+      );
+
+      expect(result.status, AnalyzeOverallStatus.success);
+      expect(adapter.lastOptions?.cancelToken, same(cancelToken));
+    });
   });
 
   group('Riverpod analysis providers', () {
@@ -544,7 +616,10 @@ class _FakeAnalysisRepository implements AnalysisRepository {
   }
 
   @override
-  Future<AnalyzeResponse> analyzeImage(ImageInput input) {
+  Future<AnalyzeResponse> analyzeImage(
+    ImageInput input, {
+    CancelToken? cancelToken,
+  }) {
     throw UnimplementedError();
   }
 }

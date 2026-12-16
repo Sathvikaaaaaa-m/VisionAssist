@@ -51,5 +51,15 @@ void main() {
       expect(validation.errorCode, 'empty_file');
       expect(validation.statusCode, isNull);
     });
+
+    test('RequestCancelledException is distinct from a network failure', () {
+      const ApiException cancelled = RequestCancelledException();
+
+      expect(cancelled, isNot(isA<NetworkConnectionException>()));
+      expect(cancelled.errorCode, 'request_cancelled');
+      expect(cancelled.message, 'The request was cancelled.');
+      expect(cancelled.statusCode, isNull);
+      expect(cancelled.retryAfter, isNull);
+    });
   });
 }
