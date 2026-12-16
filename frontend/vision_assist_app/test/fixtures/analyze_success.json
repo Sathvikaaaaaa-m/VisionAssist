@@ -1,0 +1,218 @@
+{
+  "request_id": "ce807be118c247c290a1e680f3b031d8",
+  "status": "success",
+  "message": "Image analyzed successfully.",
+  "image": {
+    "format": "JPEG",
+    "width": 810,
+    "height": 1080
+  },
+  "analysis": {
+    "objects": [
+      {
+        "label": "bus",
+        "confidence": 0.9402,
+        "bounding_box": {
+          "x1": 4,
+          "y1": 229,
+          "x2": 796,
+          "y2": 728
+        },
+        "relative_depth": {
+          "value": 0.3614,
+          "category": "middle"
+        }
+      },
+      {
+        "label": "person",
+        "confidence": 0.6219,
+        "bounding_box": {
+          "x1": 0,
+          "y1": 556,
+          "x2": 69,
+          "y2": 872
+        },
+        "relative_depth": {
+          "value": 0.6765,
+          "category": "near"
+        }
+      }
+    ],
+    "recognized_text": [
+      {
+        "text": "EMT",
+        "confidence": 0.9999,
+        "bounding_box": {
+          "x1": 453,
+          "y1": 327,
+          "x2": 476,
+          "y2": 338
+        }
+      }
+    ],
+    "depth": {
+      "status": "success",
+      "width": 810,
+      "height": 1080,
+      "relative_depth_range": {
+        "minimum": 0.0,
+        "maximum": 1.0
+      },
+      "summary": {
+        "near_region_ratio": 0.1835,
+        "middle_region_ratio": 0.3563,
+        "far_region_ratio": 0.4602
+      }
+    },
+    "context": {
+      "status": "success",
+      "objects": [
+        {
+          "object_id": "object_1",
+          "label": "bus",
+          "confidence": 0.9402,
+          "bounding_box": {
+            "x1": 4,
+            "y1": 229,
+            "x2": 796,
+            "y2": 728
+          },
+          "image_position": {
+            "horizontal": "center",
+            "vertical": "middle"
+          },
+          "relative_depth": {
+            "score": 0.3614,
+            "category": "middle"
+          },
+          "associated_text": [
+            {
+              "text": "EMT",
+              "confidence": 0.9999,
+              "bounding_box": {
+                "x1": 453,
+                "y1": 327,
+                "x2": 476,
+                "y2": 338
+              },
+              "association_method": "containment",
+              "association_confidence": 1.0
+            }
+          ]
+        },
+        {
+          "object_id": "object_2",
+          "label": "person",
+          "confidence": 0.6219,
+          "bounding_box": {
+            "x1": 0,
+            "y1": 556,
+            "x2": 69,
+            "y2": 872
+          },
+          "image_position": {
+            "horizontal": "left",
+            "vertical": "middle"
+          },
+          "relative_depth": {
+            "score": 0.6765,
+            "category": "near"
+          },
+          "associated_text": []
+        }
+      ],
+      "recognized_text": [
+        {
+          "text": "EMT",
+          "confidence": 0.9999,
+          "bounding_box": {
+            "x1": 453,
+            "y1": 327,
+            "x2": 476,
+            "y2": 338
+          },
+          "associated_object_id": "object_1",
+          "association_method": "containment",
+          "association_confidence": 1.0
+        }
+      ],
+      "relationships": [
+        {
+          "subject_id": "object_1",
+          "relation": "overlapping",
+          "object_id": "object_2",
+          "evidence": {
+            "iou": 0.0275
+          }
+        },
+        {
+          "subject_id": "object_2",
+          "relation": "left_of",
+          "object_id": "object_1",
+          "evidence": {
+            "horizontal_center_delta": 0.4512
+          }
+        },
+        {
+          "subject_id": "object_1",
+          "relation": "above",
+          "object_id": "object_2",
+          "evidence": {
+            "vertical_center_delta": 0.2181
+          }
+        },
+        {
+          "subject_id": "object_2",
+          "relation": "closer_than",
+          "object_id": "object_1",
+          "evidence": {
+            "relative_depth_delta": 0.3151
+          }
+        }
+      ],
+      "scene_facts": [
+        "1 bus detection is present.",
+        "1 person detection is present.",
+        "object_1 (bus) is located in the middle center of the image frame.",
+        "object_1 (bus) has a relative depth category of middle (score 0.3614).",
+        "object_2 (person) is located in the middle left of the image frame.",
+        "object_2 (person) has a relative depth category of near (score 0.6765).",
+        "Recognized text 'EMT' is associated with object_1 (bus) via containment.",
+        "Relative depth summary: 18.4% near, 35.6% middle, 46.0% far."
+      ]
+    },
+    "scene_description": "An electric transit bus is parked in the center of the street with EMT MADRID visible on its side, and four people are nearby."
+  },
+  "module_status": {
+    "object_detection": {
+      "status": "success",
+      "error": null
+    },
+    "ocr": {
+      "status": "success",
+      "error": null
+    },
+    "depth_estimation": {
+      "status": "success",
+      "error": null
+    },
+    "context_fusion": {
+      "status": "success",
+      "error": null
+    },
+    "vlm": {
+      "status": "success",
+      "error": null
+    }
+  },
+  "timings_ms": {
+    "object_detection_ms": 153.25,
+    "ocr_ms": 9769.17,
+    "depth_estimation_ms": 1480.67,
+    "depth_postprocess_ms": 19.59,
+    "object_depth_association_ms": 2.62,
+    "context_fusion_ms": 0.45,
+    "vlm_ms": 6735.76,
+    "total_analysis_ms": 18162.5
+  }
+}

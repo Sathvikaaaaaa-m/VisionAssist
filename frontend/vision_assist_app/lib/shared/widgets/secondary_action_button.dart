@@ -45,7 +45,7 @@ class SecondaryActionButton extends StatelessWidget {
           ),
           side: BorderSide(
             color: effectiveOnPressed != null
-                ? colorScheme.outline
+                ? colorScheme.onSurfaceVariant
                 : colorScheme.outline.withValues(alpha: 0.4),
           ),
           shape: RoundedRectangleBorder(

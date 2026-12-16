@@ -172,7 +172,7 @@ void main() {
       await controller.pickFromGallery();
       final failed = state() as ImageReady;
       expect(failed.image.filePath, '/fake/photo.jpg');
-      expect(failed.error?.canResubmit, isFalse);
+      expect(failed.error?.canAnalyze, isTrue);
       expect(files.deletedPaths, isEmpty);
 
       gallery.error = null;
@@ -220,6 +220,48 @@ void main() {
       repository.error = null;
       await controller.submit();
       expect(state(), isA<AnalysisComplete>());
+    });
+
+    test('includes the server wait time when the service is busy', () async {
+      await controller.pickFromGallery();
+      repository.error = const HttpApiException(
+        statusCode: 503,
+        errorCode: 'service_busy',
+        message: 'Busy.',
+        retryAfter: Duration(seconds: 5),
+      );
+      await controller.submit();
+
+      final error = (state() as ImageReady).error;
+      expect(error?.message, contains('Wait about 5 seconds'));
+      expect(error?.canResubmit, isTrue);
+    });
+
+    test('allows retrying HTTP 408 request timeouts', () async {
+      await controller.pickFromGallery();
+      repository.error = const HttpApiException(
+        statusCode: 408,
+        errorCode: 'request_timeout',
+        message: 'Timed out.',
+      );
+      await controller.submit();
+
+      final error = (state() as ImageReady).error;
+      expect(error?.canResubmit, isTrue);
+    });
+
+    test('does not offer to resend an image the server rejected', () async {
+      await controller.pickFromGallery();
+      repository.error = const HttpApiException(
+        statusCode: 400,
+        errorCode: 'invalid_image',
+        message: 'Uploaded file is corrupted or not a valid image.',
+      );
+      await controller.submit();
+
+      final error = (state() as ImageReady).error;
+      expect(error?.canResubmit, isFalse);
+      expect(error?.canAnalyze, isFalse);
     });
 
     test('treats an error status in a 200 response as a failure', () async {
