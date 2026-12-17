@@ -152,7 +152,15 @@ class VLMTimeoutError(VLMError):
 
 
 class VLMResponseError(VLMError):
-    """Raised when the VLM returns malformed or empty output."""
+    """Raised when the VLM returns malformed, coordinate-only, or empty output."""
+
+    def __init__(
+        self,
+        message: str = "VLM returned an invalid response.",
+        reason_code: str = "malformed_response",
+    ) -> None:
+        super().__init__(message)
+        self.reason_code = reason_code
 
 
 def register_exception_handlers(app: FastAPI) -> None:

@@ -868,6 +868,48 @@ def test_analyze_vlm_errors_are_sanitized_without_leaking_internals() -> None:
         }
 
 
+def test_analyze_vlm_coordinate_response_recovers_via_fallback_retry() -> None:
+    """Coordinate-only primary output recovers via a single fallback caption retry in /analyze."""
+
+    class _FallbackVLMProvider(BaseVLMProvider):
+        def __init__(self) -> None:
+            self.calls = 0
+
+        @property
+        def provider_name(self) -> str:
+            return "ollama"
+
+        @property
+        def model_name(self) -> str:
+            return "moondream:latest"
+
+        def generate_description(
+            self, *, image_bytes: bytes, system_prompt: str, user_prompt: str
+        ) -> str:
+            self.calls += 1
+            if self.calls == 1:
+                return "[0.12, 0.3, 1.0, 0.86]"
+            return "A bus is parked on a city street with pedestrians nearby."
+
+    provider = _FallbackVLMProvider()
+    client = _build_test_client(vlm_provider=provider)
+    payload = _make_image_bytes("PNG", 200, 150)
+
+    response = client.post(
+        "/analyze",
+        files={"file": ("scene.png", payload, "image/png")},
+    )
+    assert response.status_code == 200
+    data = response.json()
+    AnalyzeResponse.model_validate(data)
+    assert provider.calls == 2
+    assert data["status"] == "success"
+    assert data["module_status"]["vlm"] == {"status": "success", "error": None}
+    assert data["analysis"]["scene_description"] == (
+        "A bus is parked on a city street with pedestrians nearby."
+    )
+
+
 def test_analyze_image_dimension_and_pixel_limits_enforced() -> None:
     """Explicit width, height, and pixel caps reject oversized images before decoding."""
     custom_settings = Settings(
