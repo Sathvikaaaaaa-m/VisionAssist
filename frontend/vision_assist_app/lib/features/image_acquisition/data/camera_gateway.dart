@@ -129,6 +129,10 @@ class _PluginCameraSession implements CameraSession {
       throw const CameraGatewayException(
         'The photo could not be captured. Please try again.',
       );
+    } on PlatformException {
+      throw const CameraGatewayException(
+        'The camera failed while capturing a frame. Please try again.',
+      );
     }
   }
 
