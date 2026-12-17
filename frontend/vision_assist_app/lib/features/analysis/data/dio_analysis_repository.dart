@@ -41,7 +41,15 @@ class DioAnalysisRepository implements AnalysisRepository {
   }
 
   @override
-  Future<AnalyzeResponse> analyzeImage(ImageInput input) async {
+  Future<AnalyzeResponse> analyzeImage(
+    ImageInput input, {
+    CancelToken? cancelToken,
+  }) async {
+    // Checked before validation, because the image may already be deleted.
+    if (cancelToken?.isCancelled ?? false) {
+      throw const RequestCancelledException();
+    }
+
     final resolvedMimeType = await _validateImageInput(input);
 
     final multipartFile = await MultipartFile.fromFile(
@@ -57,6 +65,7 @@ class DioAnalysisRepository implements AnalysisRepository {
       final response = await _dio.post<dynamic>(
         _config.analyzeEndpoint,
         data: formData,
+        cancelToken: cancelToken,
       );
       final json = _requireJsonMap(
         response.data,
@@ -227,10 +236,7 @@ class DioAnalysisRepository implements AnalysisRepository {
           requestId: requestId,
         );
       case DioExceptionType.cancel:
-        return NetworkConnectionException(
-          message: 'Request was cancelled before completion.',
-          requestId: requestId,
-        );
+        return RequestCancelledException(requestId: requestId);
       case DioExceptionType.unknown:
         if (exc.error is FormatException || exc.response != null) {
           return InvalidResponseException(

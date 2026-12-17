@@ -49,6 +49,16 @@ final class RequestTimeoutException extends ApiException {
   final RequestTimeoutType timeoutType;
 }
 
+/// Raised when the caller deliberately cancels a request before it completes.
+///
+/// This is not a failure, so it should not be reported to the user as one.
+final class RequestCancelledException extends ApiException {
+  const RequestCancelledException({
+    super.message = 'The request was cancelled.',
+    super.requestId,
+  }) : super(errorCode: 'request_cancelled');
+}
+
 /// Raised for HTTP `4xx` / `5xx` responses returned by the backend or proxy.
 final class HttpApiException extends ApiException {
   const HttpApiException({
