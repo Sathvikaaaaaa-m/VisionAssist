@@ -13,6 +13,9 @@ abstract final class AppRoutes {
   /// Camera preview and image capture workflow.
   static const String camera = '/camera';
 
+  /// Live periodic camera assistance preview and controls workflow.
+  static const String liveAssistance = '/live-assistance';
+
   /// Device gallery image selection workflow.
   static const String gallery = '/gallery';
 

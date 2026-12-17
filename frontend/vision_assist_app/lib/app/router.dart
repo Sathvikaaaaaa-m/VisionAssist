@@ -2,6 +2,7 @@ import 'package:go_router/go_router.dart';
 
 import '../features/home/home_screen.dart';
 import '../features/image_acquisition/image_acquisition_screen.dart';
+import '../features/live_assistance/live_camera_screen.dart';
 import '../shared/models/image_input.dart';
 import 'app_routes.dart';
 
@@ -32,6 +33,14 @@ GoRouter createAppRouter() {
         builder: (context, state) => ImageAcquisitionScreen(
           source: ImageSourceType.camera,
           onExit: () => context.go(AppRoutes.home),
+        ),
+      ),
+      GoRoute(
+        path: AppRoutes.liveAssistance,
+        name: 'liveAssistance',
+        builder: (context, state) => LiveCameraScreen(
+          onExit: () =>
+              context.canPop() ? context.pop() : context.go(AppRoutes.home),
         ),
       ),
       GoRoute(

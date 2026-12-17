@@ -1,4 +1,5 @@
 import 'package:camera/camera.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:permission_handler/permission_handler.dart';
 
@@ -101,6 +102,11 @@ class PluginCameraGateway implements CameraGateway {
       throw const CameraGatewayException(
         'The camera could not be started. Close other apps that may be using '
         'it, then try again.',
+      );
+    } on PlatformException {
+      await controller?.dispose();
+      throw const CameraGatewayException(
+        'The camera could not be started on this device. Try again.',
       );
     }
   }
