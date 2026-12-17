@@ -77,7 +77,13 @@ class _AnalysisResultsScreenState extends ConsumerState<AnalysisResultsScreen> {
                   ),
                 ),
                 gap,
-                _SpeechControls(text: summary.description),
+                _SpeechControls(
+                  target: SpeechTarget.description,
+                  text: summary.description,
+                  idleLabel: 'Play Description',
+                  replayLabel: 'Replay Description',
+                  stopHint: 'Stops reading the description',
+                ),
               ],
             ),
           ),
@@ -111,7 +117,22 @@ class _AnalysisResultsScreenState extends ConsumerState<AnalysisResultsScreen> {
             AppSectionCard(
               title: 'Text in the image',
               icon: Icons.text_fields,
-              child: _TextList(summary.texts),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _TextList(summary.texts),
+                  if (summary.readableText case final readableText?) ...[
+                    gap,
+                    _SpeechControls(
+                      target: SpeechTarget.ocrText,
+                      text: readableText,
+                      idleLabel: 'Read Text',
+                      replayLabel: 'Read Text Again',
+                      stopHint: 'Stops reading the text in the image',
+                    ),
+                  ],
+                ],
+              ),
             ),
             gap,
           ],
@@ -154,35 +175,49 @@ class _AnalysisResultsScreenState extends ConsumerState<AnalysisResultsScreen> {
 }
 
 class _SpeechControls extends ConsumerWidget {
-  const _SpeechControls({required this.text});
+  const _SpeechControls({
+    required this.target,
+    required this.text,
+    required this.idleLabel,
+    required this.replayLabel,
+    required this.stopHint,
+  });
 
+  final SpeechTarget target;
   final String text;
+  final String idleLabel;
+  final String replayLabel;
+  final String stopHint;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final speech = ref.watch(speechProvider);
     final controller = ref.read(speechProvider.notifier);
-    if (speech.status == SpeechStatus.failed) {
+    final isCurrentTarget = speech.isFor(target);
+    final status = isCurrentTarget ? speech.status : SpeechStatus.idle;
+    final isActiveHere = isCurrentTarget && speech.isActive;
+
+    if (status == SpeechStatus.failed) {
       return ErrorStateView(
         title: 'Speech problem',
         message: speech.errorMessage ?? '',
-        onRetry: () => controller.play(text),
+        onRetry: () => controller.play(text, target: target),
         padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
       );
     }
 
-    final (label, icon, onPressed) = switch (speech.status) {
+    final (label, icon, onPressed) = switch (status) {
       SpeechStatus.speaking => ('Pause', Icons.pause, controller.pause),
       SpeechStatus.paused => ('Resume', Icons.play_arrow, controller.resume),
       SpeechStatus.finished => (
-        'Replay Description',
+        replayLabel,
         Icons.replay,
-        () => controller.play(text),
+        () => controller.play(text, target: target),
       ),
       _ => (
-        'Play Description',
+        idleLabel,
         Icons.volume_up_outlined,
-        () => controller.play(text),
+        () => controller.play(text, target: target),
       ),
     };
     return Column(
@@ -191,24 +226,24 @@ class _SpeechControls extends ConsumerWidget {
         PrimaryActionButton(
           label: label,
           icon: icon,
-          isLoading: speech.status == SpeechStatus.starting,
+          isLoading: status == SpeechStatus.starting,
           loadingSemanticLabel: 'Starting speech',
           onPressed: onPressed,
         ),
-        if (speech.isActive) ...[
+        if (isActiveHere) ...[
           const SizedBox(height: AppSpacing.sm),
           SecondaryActionButton(
             label: 'Start Again',
             icon: Icons.replay,
-            onPressed: speech.status == SpeechStatus.starting
+            onPressed: status == SpeechStatus.starting
                 ? null
-                : () => controller.play(text),
+                : () => controller.play(text, target: target),
           ),
           const SizedBox(height: AppSpacing.sm),
           SecondaryActionButton(
             label: 'Stop',
             icon: Icons.stop,
-            semanticHint: 'Stops reading the description',
+            semanticHint: stopHint,
             onPressed: controller.stop,
           ),
         ],

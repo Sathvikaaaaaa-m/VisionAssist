@@ -145,6 +145,25 @@ void main() {
     }
   });
 
+  testWidgets('plays recognized text separately with Read Text controls', (
+    tester,
+  ) async {
+    await pumpResults(tester, successJson());
+
+    expect(find.text('Read Text'), findsOneWidget);
+    await tapButton(tester, 'Read Text');
+
+    expect(gateway.calls.last, 'speak: EMT.');
+    expect(find.text('Play Description'), findsOneWidget);
+    expect(find.text('Pause'), findsOneWidget);
+    expect(find.text('Stop'), findsOneWidget);
+
+    gateway.complete!();
+    await tester.pump();
+    expect(find.text('Read Text Again'), findsOneWidget);
+    expect(find.text('Play Description'), findsOneWidget);
+  });
+
   testWidgets('fits large text on a small phone', (tester) async {
     tester.view.physicalSize = const Size(360, 640);
     tester.view.devicePixelRatio = 1;
