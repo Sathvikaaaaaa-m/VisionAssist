@@ -1,12 +1,18 @@
 import 'dart:async';
+import 'dart:developer' as developer;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../data/speech_gateway.dart';
 
+/// Provides speech synthesis settings for voice selection and pacing.
+final speechSettingsProvider = Provider<SpeechSettings>((ref) {
+  return const SpeechSettings();
+});
+
 /// Provides text-to-speech output.
 final speechGatewayProvider = Provider<SpeechGateway>((ref) {
-  return FlutterTtsSpeechGateway();
+  return FlutterTtsSpeechGateway(settings: ref.watch(speechSettingsProvider));
 });
 
 /// Controls spoken descriptions and stops them when the results close.
@@ -17,13 +23,19 @@ final speechProvider =
 
 enum SpeechStatus { idle, starting, speaking, paused, finished, failed }
 
+/// Identifies which section triggered speech controls.
+enum SpeechTarget { description, ocrText }
+
 class SpeechState {
-  const SpeechState(this.status, {this.errorMessage});
+  const SpeechState(this.status, {this.target, this.errorMessage});
 
   final SpeechStatus status;
+  final SpeechTarget? target;
 
   /// Set only when [status] is [SpeechStatus.failed].
   final String? errorMessage;
+
+  bool isFor(SpeechTarget candidate) => target == candidate;
 
   bool get isActive => switch (status) {
     SpeechStatus.starting ||
@@ -33,14 +45,16 @@ class SpeechState {
   };
 }
 
-/// Plays, pauses, resumes, and stops one spoken description.
+/// Plays, pauses, resumes, and stops one spoken utterance at a time.
 ///
 /// Speech never starts by itself, so it does not talk over TalkBack.
 class SpeechController extends Notifier<SpeechState> {
+  static const _logName = 'visionassist.tts';
   static const _genericError = 'The description could not be read aloud.';
 
   late SpeechGateway _gateway;
   String _text = '';
+  SpeechTarget _target = SpeechTarget.description;
 
   /// Identifies the latest request, so events from older ones are ignored.
   int _request = 0;
@@ -57,11 +71,15 @@ class SpeechController extends Notifier<SpeechState> {
     return const SpeechState(SpeechStatus.idle);
   }
 
-  /// Reads [text] from the beginning.
-  Future<void> play(String text) async {
+  /// Reads [text] from the beginning for [target].
+  Future<void> play(
+    String text, {
+    SpeechTarget target = SpeechTarget.description,
+  }) async {
     final request = ++_request;
     _text = text;
-    state = const SpeechState(SpeechStatus.starting);
+    _target = target;
+    state = SpeechState(SpeechStatus.starting, target: target);
     // Clears any paused position, so speech starts from the beginning.
     await _silence(_gateway);
     if (!_isCurrent(request)) return;
@@ -71,7 +89,7 @@ class SpeechController extends Notifier<SpeechState> {
   Future<void> pause() async {
     if (state.status != SpeechStatus.speaking) return;
     final request = _request;
-    state = const SpeechState(SpeechStatus.paused);
+    state = SpeechState(SpeechStatus.paused, target: _target);
     try {
       await _gateway.pause();
     } on SpeechException catch (exc) {
@@ -83,14 +101,14 @@ class SpeechController extends Notifier<SpeechState> {
   Future<void> resume() async {
     if (state.status != SpeechStatus.paused) return;
     final request = ++_request;
-    state = const SpeechState(SpeechStatus.starting);
+    state = SpeechState(SpeechStatus.starting, target: _target);
     await _speak(request);
   }
 
   Future<void> stop() async {
     if (!state.isActive) return;
     _request++;
-    state = const SpeechState(SpeechStatus.idle);
+    state = SpeechState(SpeechStatus.idle, target: _target);
     await _silence(_gateway);
   }
 
@@ -98,9 +116,19 @@ class SpeechController extends Notifier<SpeechState> {
     try {
       await _gateway.speak(
         _text,
+        onStart: () {
+          if (_isCurrent(request) && state.status == SpeechStatus.starting) {
+            state = SpeechState(SpeechStatus.speaking, target: _target);
+          }
+        },
         onComplete: () {
           if (_isCurrent(request)) {
-            state = const SpeechState(SpeechStatus.finished);
+            state = SpeechState(SpeechStatus.finished, target: _target);
+          }
+        },
+        onCancel: () {
+          if (_isCurrent(request) && state.isActive) {
+            state = SpeechState(SpeechStatus.idle, target: _target);
           }
         },
         onError: () => _fail(request, _genericError),
@@ -117,24 +145,28 @@ class SpeechController extends Notifier<SpeechState> {
       }
       return;
     }
-    if (state.status == SpeechStatus.starting) {
-      state = const SpeechState(SpeechStatus.speaking);
-    }
   }
 
   bool _isCurrent(int request) => ref.mounted && request == _request;
 
   void _fail(int request, String message) {
     if (_isCurrent(request)) {
-      state = SpeechState(SpeechStatus.failed, errorMessage: message);
+      state = SpeechState(
+        SpeechStatus.failed,
+        target: _target,
+        errorMessage: message,
+      );
     }
   }
 
   static Future<void> _silence(SpeechGateway gateway) async {
     try {
       await gateway.stop();
-    } on SpeechException {
-      // If speech is unavailable, there is nothing to stop.
+    } on SpeechException catch (exc) {
+      developer.log(
+        'Could not stop previous TTS utterance: ${exc.message}',
+        name: _logName,
+      );
     }
   }
 }

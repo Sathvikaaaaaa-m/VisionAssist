@@ -69,6 +69,28 @@ void main() {
     expect(status(), SpeechStatus.failed);
   });
 
+  test('stays starting until engine onStart fires, then finishes', () async {
+    gateway.autoStart = false;
+    await controller.play('Hello', target: SpeechTarget.ocrText);
+
+    expect(status(), SpeechStatus.starting);
+    expect(container.read(speechProvider).target, SpeechTarget.ocrText);
+
+    gateway.start!();
+    expect(status(), SpeechStatus.speaking);
+
+    gateway.complete!();
+    expect(status(), SpeechStatus.finished);
+  });
+
+  test('returns to idle when engine cancels an active utterance', () async {
+    await controller.play('Hello');
+    expect(status(), SpeechStatus.speaking);
+
+    gateway.cancel!();
+    expect(status(), SpeechStatus.idle);
+  });
+
   test('stops speaking when the results close', () async {
     await controller.play('Hello');
     container.dispose();

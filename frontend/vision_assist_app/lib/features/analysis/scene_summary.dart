@@ -9,6 +9,7 @@ class SceneObject {
     required this.label,
     required this.details,
     required this.isNear,
+    this.locationPhrase,
   });
 
   final String label;
@@ -16,6 +17,9 @@ class SceneObject {
   /// Confidence, relative depth, position, and nearby text, when available.
   final String details;
   final bool isNear;
+
+  /// Human-readable frame location (e.g. "in the center of the image").
+  final String? locationPhrase;
 }
 
 /// Readable summary of an [AnalyzeResponse], shared by the screen and speech.
@@ -25,6 +29,7 @@ class SceneObject {
 class SceneSummary {
   const SceneSummary._({
     required this.description,
+    required this.readableText,
     required this.objects,
     required this.texts,
     required this.depth,
@@ -52,6 +57,7 @@ class SceneSummary {
             ? generated
             : _fallbackDescription(objects, texts, searchedEverything),
       ),
+      readableText: _joinReadableText(texts),
       objects: objects,
       texts: texts,
       depth: _depth(response),
@@ -63,8 +69,11 @@ class SceneSummary {
   /// Android speech engines reject text longer than 4000 characters.
   static const int maxDescriptionLength = 3500;
 
-  /// Description shown on screen and read aloud.
+  /// Natural-language description shown on screen and read by Play Description.
   final String description;
+
+  /// Combined recognized text for explicit Read Text playback, or `null`.
+  final String? readableText;
   final List<SceneObject> objects;
   final List<String> texts;
 
@@ -113,9 +122,10 @@ class SceneSummary {
     ImagePosition? position,
     List<String> texts = const [],
   }) {
+    final locationPhrase = _position(position);
     final details = <String>[
       ?_proximity(category),
-      ?_position(position),
+      ?locationPhrase,
       '${(confidence * 100).round()}% confidence',
       if (texts.isNotEmpty) 'text: ${texts.join(', ')}',
     ];
@@ -123,6 +133,7 @@ class SceneSummary {
       label: _capitalize(label),
       details: _capitalize(details.join(', ')),
       isNear: category == RelativeDepthCategory.near,
+      locationPhrase: locationPhrase,
     );
   }
 
@@ -187,6 +198,40 @@ class SceneSummary {
     };
   }
 
+  static const Map<String, String> _irregularPlurals = <String, String>{
+    'person': 'people',
+    'mouse': 'mice',
+    'knife': 'knives',
+    'sheep': 'sheep',
+    'wine glass': 'wine glasses',
+    'sports ball': 'sports balls',
+    'baseball bat': 'baseball bats',
+    'baseball glove': 'baseball gloves',
+    'tennis racket': 'tennis rackets',
+    'traffic light': 'traffic lights',
+    'fire hydrant': 'fire hydrants',
+    'stop sign': 'stop signs',
+    'parking meter': 'parking meters',
+    'potted plant': 'potted plants',
+    'dining table': 'dining tables',
+    'cell phone': 'cell phones',
+    'hair drier': 'hair driers',
+  };
+
+  static String? _joinReadableText(List<String> texts) {
+    if (texts.isEmpty) return null;
+    final parts = <String>[];
+    for (final raw in texts) {
+      final text = raw.trim();
+      if (text.isEmpty) continue;
+      final endsWithPunctuation =
+          text.endsWith('.') || text.endsWith('!') || text.endsWith('?');
+      parts.add(endsWithPunctuation ? text : '$text.');
+    }
+    if (parts.isEmpty) return null;
+    return _limit(parts.join(' '));
+  }
+
   static String _fallbackDescription(
     List<SceneObject> objects,
     List<String> texts,
@@ -197,27 +242,110 @@ class SceneSummary {
           ? 'No objects or text were found in this image.'
           : 'There is not enough information to describe this image.';
     }
-    final near = objects.where((item) => item.isNear);
-    return [
-      if (objects.isNotEmpty) 'Objects found: ${_countLabels(objects)}.',
-      if (near.isNotEmpty) 'Relatively near: ${_countLabels(near)}.',
-      if (texts.isNotEmpty) 'Text found: ${texts.join(', ')}.',
-    ].join(' ');
-  }
+    if (objects.isEmpty) {
+      return 'Readable text is visible in this image. Use Read Text to hear it.';
+    }
 
-  static String _countLabels(Iterable<SceneObject> objects) {
-    final counts = <String, int>{};
+    final groups = <_ObjectGroup>[];
+    final byLabel = <String, int>{};
     for (final item in objects) {
-      counts.update(
-        item.label.toLowerCase(),
-        (count) => count + 1,
-        ifAbsent: () => 1,
+      final key = item.label.toLowerCase();
+      final existingIndex = byLabel[key];
+      if (existingIndex == null) {
+        byLabel[key] = groups.length;
+        groups.add(
+          _ObjectGroup(
+            label: key,
+            count: 1,
+            firstLocation: item.locationPhrase,
+            nearCount: item.isNear ? 1 : 0,
+            nearLocation: item.isNear ? item.locationPhrase : null,
+          ),
+        );
+      } else {
+        groups[existingIndex] = groups[existingIndex].add(item);
+      }
+    }
+
+    final sentences = <String>[];
+    final primary = groups.first;
+    final onlySingleObject = groups.length == 1 && primary.count == 1;
+
+    if (primary.count == 1) {
+      final nearClause = onlySingleObject && primary.nearCount > 0
+          ? ' relatively close'
+          : '';
+      final locationClause = primary.firstLocation != null
+          ? ' ${primary.firstLocation}'
+          : '';
+      sentences.add(
+        'There is ${_singularPhrase(primary.label)}$nearClause$locationClause.',
+      );
+    } else {
+      sentences.add(
+        'There are ${primary.count} ${_pluralize(primary.label)} in the image.',
       );
     }
-    return [
-      for (final MapEntry(key: label, value: count) in counts.entries)
-        count == 1 ? label : '$label ($count)',
-    ].join(', ');
+
+    if (groups.length > 1) {
+      final extras = groups.skip(1).take(2).map((group) {
+        if (group.count == 1) {
+          return _capitalize(_singularPhrase(group.label));
+        }
+        return '${group.count} ${_pluralize(group.label)}';
+      }).toList();
+      final joined = extras.length == 1
+          ? extras.first
+          : '${extras.first} and ${extras.last.toLowerCase()}';
+      final verb = (groups[1].count > 1 || extras.length > 1) ? 'are' : 'is';
+      sentences.add('$joined $verb also visible.');
+    }
+
+    if (!onlySingleObject) {
+      final nearGroup = groups
+          .where((group) => group.nearCount > 0)
+          .cast<_ObjectGroup?>()
+          .firstOrNull;
+      if (nearGroup != null) {
+        final subject = nearGroup.nearCount == 1
+            ? _capitalize(_singularPhrase(nearGroup.label))
+            : '${nearGroup.nearCount} ${_pluralize(nearGroup.label)}';
+        final verb = nearGroup.nearCount == 1 ? 'appears' : 'appear';
+        final location = nearGroup.nearLocation != null
+            ? ' ${nearGroup.nearLocation}'
+            : '';
+        sentences.add('$subject $verb relatively close$location.');
+      }
+    }
+
+    return sentences.join(' ');
+  }
+
+  static String _singularPhrase(String label) {
+    final trimmed = label.trim().toLowerCase();
+    if (trimmed.isEmpty) return 'an object';
+    const vowels = <String>{'a', 'e', 'i', 'o', 'u'};
+    final article = vowels.contains(trimmed[0]) ? 'an' : 'a';
+    return '$article $trimmed';
+  }
+
+  static String _pluralize(String label) {
+    final trimmed = label.trim().toLowerCase();
+    final irregular = _irregularPlurals[trimmed];
+    if (irregular != null) return irregular;
+    if (trimmed.endsWith('s') ||
+        trimmed.endsWith('x') ||
+        trimmed.endsWith('z') ||
+        trimmed.endsWith('ch') ||
+        trimmed.endsWith('sh')) {
+      return '${trimmed}es';
+    }
+    if (trimmed.length > 1 &&
+        trimmed.endsWith('y') &&
+        !'aeiou'.contains(trimmed[trimmed.length - 2])) {
+      return '${trimmed.substring(0, trimmed.length - 1)}ies';
+    }
+    return '${trimmed}s';
   }
 
   static String _limit(String text) {
@@ -228,5 +356,31 @@ class SceneSummary {
 
   static String _capitalize(String text) {
     return text.isEmpty ? text : text[0].toUpperCase() + text.substring(1);
+  }
+}
+
+class _ObjectGroup {
+  const _ObjectGroup({
+    required this.label,
+    required this.count,
+    required this.firstLocation,
+    required this.nearCount,
+    required this.nearLocation,
+  });
+
+  final String label;
+  final int count;
+  final String? firstLocation;
+  final int nearCount;
+  final String? nearLocation;
+
+  _ObjectGroup add(SceneObject item) {
+    return _ObjectGroup(
+      label: label,
+      count: count + 1,
+      firstLocation: firstLocation ?? item.locationPhrase,
+      nearCount: nearCount + (item.isNear ? 1 : 0),
+      nearLocation: nearLocation ?? (item.isNear ? item.locationPhrase : null),
+    );
   }
 }

@@ -46,14 +46,18 @@ void main() {
     ('error', 'The AI scene description was not available for this image.'),
     ('disabled', 'The AI scene description is turned off on the server.'),
   ]) {
-    test('builds a description when the VLM status is $status', () {
+    test('builds natural fallback without OCR dump when VLM is $status', () {
       final summary = summarize(
         withModule(successJson(), 'vlm', status: status),
       );
       expect(
         summary.description,
-        'Objects found: bus, person. Relatively near: person. Text found: EMT.',
+        'There is a bus in the center of the image. A person is also visible. '
+        'A person appears relatively close on the left of the image.',
       );
+      expect(summary.description, isNot(contains('Objects found')));
+      expect(summary.description, isNot(contains('EMT')));
+      expect(summary.readableText, 'EMT.');
       expect(summary.notices, [notice]);
     });
   }
@@ -64,18 +68,28 @@ void main() {
     expect(summary.notices.single, startsWith('Object position'));
   });
 
-  test('counts repeated objects in the fallback description', () {
-    final json = withModule(successJson(), 'vlm');
-    final analysis = json['analysis'] as Map<String, dynamic>;
-    analysis['context'] = null;
-    final objects = analysis['objects'] as List<dynamic>;
-    objects.add(objects.last);
+  test(
+    'uses natural plurals and directs users to Read Text when only OCR exists',
+    () {
+      final json = withModule(successJson(), 'vlm');
+      final analysis = json['analysis'] as Map<String, dynamic>;
+      analysis['context'] = null;
+      final objects = analysis['objects'] as List<dynamic>;
+      objects.add(objects.last);
 
-    expect(
-      summarize(json).description,
-      startsWith('Objects found: bus, person (2).'),
-    );
-  });
+      expect(
+        summarize(json).description,
+        'There is a bus. 2 people are also visible. 2 people appear relatively close.',
+      );
+
+      analysis['objects'] = <dynamic>[];
+      expect(
+        summarize(json).description,
+        'Readable text is visible in this image. Use Read Text to hear it.',
+      );
+      expect(summarize(json).readableText, 'EMT.');
+    },
+  );
 
   test('reports an empty scene only when every search succeeded', () {
     Map<String, dynamic> emptyScene() {

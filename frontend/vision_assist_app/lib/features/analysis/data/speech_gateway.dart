@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:developer' as developer;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_tts/flutter_tts.dart';
@@ -13,15 +14,148 @@ class SpeechException implements Exception {
   String toString() => 'SpeechException: $message';
 }
 
+/// Configuration for natural, accessible English text-to-speech playback.
+class SpeechSettings {
+  const SpeechSettings({
+    this.preferredLocales = defaultPreferredLocales,
+    this.speechRate = defaultSpeechRate,
+    this.pitch = defaultPitch,
+    this.volume = defaultVolume,
+    this.requestAudioFocus = true,
+  });
+
+  static const List<String> defaultPreferredLocales = <String>[
+    'en-IN',
+    'en-US',
+    'en-GB',
+  ];
+
+  /// FlutterTts scales Android speech rate by 2.0, so 0.48 is ~0.96x speed.
+  static const double defaultSpeechRate = 0.48;
+  static const double defaultPitch = 1.0;
+  static const double defaultVolume = 1.0;
+
+  final List<String> preferredLocales;
+  final double speechRate;
+  final double pitch;
+  final double volume;
+  final bool requestAudioFocus;
+}
+
+/// Selects the highest-quality installed offline English voice matching
+/// [preferredLocales] in priority order.
+Map<String, String>? selectPreferredEnglishVoice(
+  Iterable<Object?> rawVoices, {
+  List<String> preferredLocales = SpeechSettings.defaultPreferredLocales,
+}) {
+  final localePriority = <String, int>{
+    for (var i = 0; i < preferredLocales.length; i++)
+      _normalizeLocale(preferredLocales[i]): i,
+  };
+
+  _RankedVoice? best;
+  for (final entry in rawVoices) {
+    if (entry is! Map<Object?, Object?>) continue;
+
+    final name = entry['name']?.toString().trim();
+    final locale = entry['locale']?.toString().trim();
+    if (name == null || name.isEmpty || locale == null || locale.isEmpty) {
+      continue;
+    }
+
+    final networkRequired = entry['network_required']
+        ?.toString()
+        .trim()
+        .toLowerCase();
+    if (networkRequired == '1' || networkRequired == 'true') {
+      continue;
+    }
+
+    final features = (entry['features']?.toString() ?? '').toLowerCase().split(
+      RegExp(r'[\s,]+'),
+    );
+    if (features.contains('notinstalled')) {
+      continue;
+    }
+
+    final normalized = _normalizeLocale(locale);
+    if (normalized != 'en' && !normalized.startsWith('en-')) {
+      continue;
+    }
+
+    final candidate = _RankedVoice(
+      name: name,
+      locale: locale,
+      localeRank: localePriority[normalized] ?? preferredLocales.length,
+      qualityRank: _qualityRank(entry['quality']?.toString()),
+      latencyRank: _latencyRank(entry['latency']?.toString()),
+    );
+
+    if (best == null || candidate.compareTo(best) < 0) {
+      best = candidate;
+    }
+  }
+
+  if (best == null) return null;
+  return <String, String>{'name': best.name, 'locale': best.locale};
+}
+
+String _normalizeLocale(String locale) =>
+    locale.trim().replaceAll('_', '-').toLowerCase();
+
+int _qualityRank(String? quality) => switch (quality?.trim().toLowerCase()) {
+  'very high' => 4,
+  'high' => 3,
+  'normal' => 2,
+  'low' => 1,
+  'very low' => 0,
+  _ => 1,
+};
+
+int _latencyRank(String? latency) => switch (latency?.trim().toLowerCase()) {
+  'very low' => 4,
+  'low' => 3,
+  'normal' => 2,
+  'high' => 1,
+  'very high' => 0,
+  _ => 1,
+};
+
+class _RankedVoice implements Comparable<_RankedVoice> {
+  const _RankedVoice({
+    required this.name,
+    required this.locale,
+    required this.localeRank,
+    required this.qualityRank,
+    required this.latencyRank,
+  });
+
+  final String name;
+  final String locale;
+  final int localeRank;
+  final int qualityRank;
+  final int latencyRank;
+
+  @override
+  int compareTo(_RankedVoice other) {
+    final byLocale = localeRank.compareTo(other.localeRank);
+    if (byLocale != 0) return byLocale;
+    final byQuality = other.qualityRank.compareTo(qualityRank);
+    if (byQuality != 0) return byQuality;
+    return other.latencyRank.compareTo(latencyRank);
+  }
+}
+
 /// Plugin-independent text-to-speech output.
 abstract interface class SpeechGateway {
-  /// Starts reading [text] and returns once speech has been requested.
+  /// Starts reading [text] and invokes lifecycle handlers as playback runs.
   ///
-  /// After [pause], calling this with the same text continues from the paused
-  /// position. Throws a [SpeechException] when speech cannot start.
+  /// Throws a [SpeechException] when speech cannot be queued.
   Future<void> speak(
     String text, {
+    void Function()? onStart,
     required void Function() onComplete,
+    void Function()? onCancel,
     required void Function() onError,
   });
 
@@ -32,41 +166,206 @@ abstract interface class SpeechGateway {
 
 /// [SpeechGateway] backed by the `flutter_tts` plugin.
 class FlutterTtsSpeechGateway implements SpeechGateway {
-  FlutterTtsSpeechGateway({FlutterTts? tts}) : _tts = tts ?? FlutterTts();
+  FlutterTtsSpeechGateway({
+    FlutterTts? tts,
+    this._settings = const SpeechSettings(),
+  }) : _tts = tts ?? FlutterTts();
 
-  static const String _language = 'en-US';
+  static const String _logName = 'visionassist.tts';
   static const Duration _timeout = Duration(seconds: 8);
   static const SpeechException _unavailable = SpeechException(
     'Speech is not available. Check the text-to-speech settings on your '
     'device, then try again.',
   );
+  static const SpeechException _missingEnglish = SpeechException(
+    'English speech is not installed. Add it in the text-to-speech '
+    'settings on your device, then try again.',
+  );
 
   final FlutterTts _tts;
-  bool _hasLanguage = false;
+  final SpeechSettings _settings;
+  bool _isConfigured = false;
+  String? _activeLocale;
+  String? _activeVoiceName;
 
   @override
   Future<void> speak(
     String text, {
+    void Function()? onStart,
     required void Function() onComplete,
+    void Function()? onCancel,
     required void Function() onError,
   }) async {
-    _tts.setCompletionHandler(onComplete);
-    _tts.setErrorHandler((_) => onError());
+    _tts.setStartHandler(() {
+      developer.log('TTS utterance started.', name: _logName);
+      onStart?.call();
+    });
+    _tts.setContinueHandler(() {
+      developer.log('TTS utterance resumed.', name: _logName);
+      onStart?.call();
+    });
+    _tts.setCompletionHandler(() {
+      developer.log('TTS utterance completed.', name: _logName);
+      onComplete();
+    });
+    _tts.setCancelHandler(() {
+      developer.log('TTS utterance cancelled.', name: _logName);
+      onCancel?.call();
+    });
+    _tts.setErrorHandler((dynamic error) {
+      developer.log('TTS engine error callback.', name: _logName, error: error);
+      onError();
+    });
+
     await _guard(() async {
-      if (!_hasLanguage) {
-        if (await _tts.isLanguageAvailable(_language) != true) {
-          throw const SpeechException(
-            'English speech is not installed. Add it in the text-to-speech '
-            'settings on your device, then try again.',
-          );
-        }
-        await _tts.setLanguage(_language);
-        _hasLanguage = true;
+      if (!_isConfigured) {
+        await _configureEngine();
+        _isConfigured = true;
       }
-      if (await _tts.speak(text) != 1) {
+      developer.log(
+        'Queueing TTS utterance (chars=${text.length}, '
+        'locale=${_activeLocale ?? 'unset'}, '
+        'voice=${_activeVoiceName ?? 'default'}, '
+        'focus=${_settings.requestAudioFocus}).',
+        name: _logName,
+      );
+      if (await _tts.speak(text, focus: _settings.requestAudioFocus) != 1) {
         throw _unavailable;
       }
     });
+  }
+
+  Future<void> _configureEngine() async {
+    final defaultEngine = await _runOptional(() => _tts.getDefaultEngine);
+    developer.log(
+      'Initializing TTS engine (defaultEngine=${defaultEngine ?? 'unknown'}).',
+      name: _logName,
+    );
+
+    final selectedLocale = await _selectAndSetLanguage();
+    _activeLocale = selectedLocale;
+
+    await _configurePreferredVoice();
+    await _configureAudioProperties();
+
+    developer.log(
+      'TTS configured (locale=$_activeLocale, '
+      'voice=${_activeVoiceName ?? 'engine-default'}, '
+      'rate=${_settings.speechRate}, '
+      'pitch=${_settings.pitch}, '
+      'volume=${_settings.volume}).',
+      name: _logName,
+    );
+  }
+
+  Future<String> _selectAndSetLanguage() async {
+    final availableLocales = <String>[];
+    final installedLocales = <String>[];
+
+    for (final locale in _settings.preferredLocales) {
+      if (await _tts.isLanguageAvailable(locale) != true) {
+        continue;
+      }
+      availableLocales.add(locale);
+
+      final installed = await _runOptional(
+        () => _tts.isLanguageInstalled(locale),
+      );
+      if (installed != false) {
+        installedLocales.add(locale);
+      }
+    }
+
+    if (availableLocales.isEmpty) {
+      throw _missingEnglish;
+    }
+
+    // Prefer locales confirmed installed offline; fall back to any available
+    // locale if engine installation checks return false for all candidates.
+    final candidates = <String>[
+      ...installedLocales,
+      ...availableLocales.where((locale) => !installedLocales.contains(locale)),
+    ];
+
+    for (final locale in candidates) {
+      final result = await _tts.setLanguage(locale);
+      if (result == 1) {
+        return locale;
+      }
+      developer.log(
+        'TTS setLanguage rejected locale=$locale (result=$result).',
+        name: _logName,
+      );
+    }
+
+    throw _unavailable;
+  }
+
+  Future<void> _configurePreferredVoice() async {
+    final rawVoices = await _runOptional(() => _tts.getVoices);
+    if (rawVoices is! Iterable<Object?>) {
+      return;
+    }
+
+    final preferredVoice = selectPreferredEnglishVoice(
+      rawVoices,
+      preferredLocales: _settings.preferredLocales,
+    );
+    if (preferredVoice == null) {
+      developer.log(
+        'No installed offline English voice found; using locale default.',
+        name: _logName,
+      );
+      return;
+    }
+
+    final result = await _runOptional(() => _tts.setVoice(preferredVoice));
+    if (result == 1) {
+      _activeVoiceName = preferredVoice['name'];
+      _activeLocale = preferredVoice['locale'];
+    } else {
+      developer.log(
+        'TTS setVoice fell back to locale default '
+        '(voice=${preferredVoice['name']}, result=$result).',
+        name: _logName,
+      );
+    }
+  }
+
+  Future<void> _configureAudioProperties() async {
+    final rateResult = await _runOptional(
+      () => _tts.setSpeechRate(_settings.speechRate),
+    );
+    final pitchResult = await _runOptional(
+      () => _tts.setPitch(_settings.pitch),
+    );
+    final volumeResult = await _runOptional(
+      () => _tts.setVolume(_settings.volume),
+    );
+    if ((rateResult != null && rateResult != 1) ||
+        (pitchResult != null && pitchResult != 1) ||
+        (volumeResult != null && volumeResult != 1)) {
+      developer.log(
+        'TTS audio parameter warning (rate=$rateResult, '
+        'pitch=$pitchResult, volume=$volumeResult).',
+        name: _logName,
+      );
+    }
+  }
+
+  Future<dynamic> _runOptional(Future<dynamic> Function() action) async {
+    try {
+      return await action();
+    } on MissingPluginException {
+      return null;
+    } on PlatformException catch (exc) {
+      developer.log(
+        'Optional TTS query failed: ${exc.code}',
+        name: _logName,
+        error: exc.message,
+      );
+      return null;
+    }
   }
 
   @override
