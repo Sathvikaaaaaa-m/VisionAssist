@@ -125,20 +125,24 @@ class OllamaVLMProvider(BaseVLMProvider):
             raise VLMError("Empty image bytes provided to VLM provider.")
 
         encoded_image = base64.b64encode(image_bytes).decode("ascii")
-        combined_prompt = (
-            f"{system_prompt.strip()} {user_prompt.strip()}".strip()
-            if system_prompt and system_prompt.strip()
-            else user_prompt.strip()
+        messages: list[dict[str, Any]] = []
+        if system_prompt and system_prompt.strip():
+            messages.append(
+                {
+                    "role": "system",
+                    "content": system_prompt.strip(),
+                }
+            )
+        messages.append(
+            {
+                "role": "user",
+                "content": user_prompt.strip(),
+                "images": [encoded_image],
+            }
         )
         payload: dict[str, Any] = {
             "model": self._model,
-            "messages": [
-                {
-                    "role": "user",
-                    "content": combined_prompt,
-                    "images": [encoded_image],
-                },
-            ],
+            "messages": messages,
             "stream": False,
             "options": {
                 "temperature": self._temperature,
@@ -190,10 +194,16 @@ class OllamaVLMProvider(BaseVLMProvider):
             data = response.json()
         except ValueError as exc:
             logger.warning("Ollama returned malformed JSON response")
-            raise VLMResponseError("VLM returned malformed JSON.") from exc
+            raise VLMResponseError(
+                "VLM returned malformed JSON.",
+                reason_code="malformed_response",
+            ) from exc
 
         if not isinstance(data, dict):
-            raise VLMResponseError("VLM returned an unexpected response format.")
+            raise VLMResponseError(
+                "VLM returned an unexpected response format.",
+                reason_code="malformed_response",
+            )
 
         if isinstance(data.get("error"), str) and data["error"].strip():
             logger.warning("Ollama reported model error in JSON body")
@@ -201,11 +211,17 @@ class OllamaVLMProvider(BaseVLMProvider):
 
         message = data.get("message")
         if not isinstance(message, dict):
-            raise VLMResponseError("VLM response missing 'message' object.")
+            raise VLMResponseError(
+                "VLM response missing 'message' object.",
+                reason_code="malformed_response",
+            )
 
         content = message.get("content")
         if not isinstance(content, str) or not content.strip():
-            raise VLMResponseError("VLM returned an empty scene description.")
+            raise VLMResponseError(
+                "VLM returned an empty scene description.",
+                reason_code="empty_response",
+            )
 
         return content.strip()
 

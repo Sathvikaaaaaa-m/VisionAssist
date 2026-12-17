@@ -514,11 +514,15 @@ class AnalysisService:
                 ),
                 elapsed_ms,
             )
-        except VLMResponseError:
+        except VLMResponseError as exc:
             elapsed_ms = round((time.perf_counter() - start) * 1000.0, 2)
             logger.warning(
                 "VLM returned invalid response",
-                extra={"request_id": request_id, "vlm_ms": elapsed_ms},
+                extra={
+                    "request_id": request_id,
+                    "vlm_ms": elapsed_ms,
+                    "reason_code": exc.reason_code,
+                },
             )
             return (
                 None,

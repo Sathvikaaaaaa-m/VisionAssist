@@ -26,6 +26,13 @@ _SYSTEM_PROMPT = (
     "safety claims, or technical jargon."
 )
 
+_FALLBACK_SYSTEM_PROMPT = (
+    "Describe what is visible in this image in 2 to 3 clear, factual English sentences for a visually impaired "
+    "listener. Do not invent details, output coordinates, or report distances in meters or feet."
+)
+
+_FALLBACK_USER_PROMPT = "Describe what is visible in this image."
+
 
 @dataclass(slots=True)
 class VLMDescriptionResult:
@@ -148,7 +155,10 @@ def build_accessibility_prompts(
 ) -> tuple[str, str]:
     """Construct system and user prompts grounded in Phase 4 context."""
     serialized = serialize_scene_context(scene_context)
-    user_prompt = f"Verified scene context: {serialized}"
+    user_prompt = (
+        "Describe what is visible in this image in plain English sentences.\n"
+        f"Verified scene context: {serialized}"
+    )
     return _SYSTEM_PROMPT, user_prompt
 
 
@@ -157,10 +167,21 @@ def _clean_description(raw_text: str) -> str:
     cleaned = re.sub(r"\s+", " ", raw_text).strip()
     if len(cleaned) >= 2 and cleaned[0] == cleaned[-1] and cleaned[0] in {'"', "'"}:
         cleaned = cleaned[1:-1].strip()
+    if not cleaned:
+        raise VLMResponseError(
+            "VLM returned an empty scene description.",
+            reason_code="empty_response",
+        )
     if _COORDINATE_ARRAY_RE.match(cleaned):
-        raise VLMResponseError("VLM returned coordinate output instead of a scene description.")
-    if not cleaned or not any(ch.isalpha() for ch in cleaned):
-        raise VLMResponseError("VLM returned an empty or non-text scene description.")
+        raise VLMResponseError(
+            "VLM returned coordinate output instead of a scene description.",
+            reason_code="coordinate_array",
+        )
+    if not any(ch.isalpha() for ch in cleaned):
+        raise VLMResponseError(
+            "VLM returned a non-text scene description.",
+            reason_code="malformed_response",
+        )
     return cleaned
 
 
@@ -197,12 +218,31 @@ class VLMService:
         system_prompt, user_prompt = build_accessibility_prompts(scene_context)
 
         start = time.perf_counter()
-        raw_description = self._provider.generate_description(
-            image_bytes=image_bytes,
-            system_prompt=system_prompt,
-            user_prompt=user_prompt,
-        )
-        description = _clean_description(raw_description)
+        used_fallback = False
+        try:
+            raw_description = self._provider.generate_description(
+                image_bytes=image_bytes,
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+            )
+            description = _clean_description(raw_description)
+        except VLMResponseError as first_exc:
+            used_fallback = True
+            logger.warning(
+                "VLM returned invalid response on primary prompt; retrying once with caption fallback",
+                extra={
+                    "reason_code": first_exc.reason_code,
+                    "vlm_provider": self._provider.provider_name,
+                    "vlm_model": self._provider.model_name,
+                },
+            )
+            raw_description = self._provider.generate_description(
+                image_bytes=image_bytes,
+                system_prompt=_FALLBACK_SYSTEM_PROMPT,
+                user_prompt=_FALLBACK_USER_PROMPT,
+            )
+            description = _clean_description(raw_description)
+
         elapsed_ms = round((time.perf_counter() - start) * 1000.0, 2)
 
         logger.info(
@@ -211,6 +251,7 @@ class VLMService:
                 "vlm_ms": elapsed_ms,
                 "vlm_provider": self._provider.provider_name,
                 "vlm_model": self._provider.model_name,
+                "used_fallback_prompt": used_fallback,
             },
         )
 

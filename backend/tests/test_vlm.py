@@ -75,11 +75,14 @@ def test_ollama_provider_success_and_payload_structure() -> None:
         "num_predict": 160,
         "num_ctx": 2048,
     }
-    assert len(body["messages"]) == 1
-    assert body["messages"][0]["role"] == "user"
-    assert "System grounding rules" in body["messages"][0]["content"]
-    assert "Describe this image" in body["messages"][0]["content"]
-    assert body["messages"][0]["images"] == [base64.b64encode(sample_bytes).decode("ascii")]
+    assert len(body["messages"]) == 2
+    assert body["messages"][0] == {
+        "role": "system",
+        "content": "System grounding rules",
+    }
+    assert body["messages"][1]["role"] == "user"
+    assert body["messages"][1]["content"] == "Describe this image"
+    assert body["messages"][1]["images"] == [base64.b64encode(sample_bytes).decode("ascii")]
 
 
 def test_ollama_provider_connection_refused() -> None:
@@ -129,26 +132,29 @@ def test_ollama_provider_model_unavailable_and_http_errors() -> None:
 
 
 def test_ollama_provider_malformed_json_and_empty_description() -> None:
-    """Verify malformed JSON, missing message, and empty content raise VLMResponseError."""
+    """Verify malformed JSON, missing message, and empty content raise VLMResponseError with reason codes."""
     p_bad_json = OllamaVLMProvider(
         http_client=_mock_client(lambda req: httpx.Response(200, content=b"{not-json"))
     )
-    with pytest.raises(VLMResponseError, match="malformed JSON"):
+    with pytest.raises(VLMResponseError, match="malformed JSON") as exc_bad_json:
         p_bad_json.generate_description(image_bytes=b"img", system_prompt="s", user_prompt="u")
+    assert exc_bad_json.value.reason_code == "malformed_response"
 
     p_missing_msg = OllamaVLMProvider(
         http_client=_mock_client(lambda req: httpx.Response(200, json={"done": True}))
     )
-    with pytest.raises(VLMResponseError, match="missing 'message'"):
+    with pytest.raises(VLMResponseError, match="missing 'message'") as exc_missing:
         p_missing_msg.generate_description(image_bytes=b"img", system_prompt="s", user_prompt="u")
+    assert exc_missing.value.reason_code == "malformed_response"
 
     p_empty = OllamaVLMProvider(
         http_client=_mock_client(
             lambda req: httpx.Response(200, json={"message": {"content": "   "}})
         )
     )
-    with pytest.raises(VLMResponseError, match="empty"):
+    with pytest.raises(VLMResponseError, match="empty") as exc_empty:
         p_empty.generate_description(image_bytes=b"img", system_prompt="s", user_prompt="u")
+    assert exc_empty.value.reason_code == "empty_response"
 
 
 # ---------------------------------------------------------------------------
@@ -259,12 +265,72 @@ def test_vlm_service_cleans_output_and_records_timing() -> None:
     assert res.model == "moondream:latest"
 
     coord_service = VLMService(settings=Settings(), provider=_FakeProvider("[0.0, 0.3, 0.25, 0.86]"))
-    with pytest.raises(VLMResponseError, match="coordinate"):
+    with pytest.raises(VLMResponseError, match="coordinate") as exc_coord:
         coord_service.describe_scene(image_bytes=b"fake-jpg", scene_context=None)
+    assert exc_coord.value.reason_code == "coordinate_array"
 
     spam_service = VLMService(settings=Settings(), provider=_FakeProvider("!!!"))
-    with pytest.raises(VLMResponseError, match="non-text"):
+    with pytest.raises(VLMResponseError, match="non-text") as exc_spam:
         spam_service.describe_scene(image_bytes=b"fake-jpg", scene_context=None)
+    assert exc_spam.value.reason_code == "malformed_response"
 
     with pytest.raises(VLMError):
         service.describe_scene(image_bytes=b"", scene_context=None)
+
+
+def test_vlm_service_fallback_retry_succeeds_once_and_does_not_retry_timeout() -> None:
+    """Verify one controlled fallback retry on coordinate/empty/non-text responses without infinite retries."""
+
+    class _SequenceProvider(BaseVLMProvider):
+        def __init__(self, responses: list[Any]) -> None:
+            self._responses = list(responses)
+            self.prompts: list[tuple[str, str]] = []
+
+        @property
+        def provider_name(self) -> str:
+            return "ollama"
+
+        @property
+        def model_name(self) -> str:
+            return "moondream:latest"
+
+        def generate_description(
+            self, *, image_bytes: bytes, system_prompt: str, user_prompt: str
+        ) -> str:
+            self.prompts.append((system_prompt, user_prompt))
+            item = self._responses.pop(0)
+            if isinstance(item, Exception):
+                raise item
+            return str(item)
+
+    # Succeeds on the single fallback retry without structured scene context.
+    retry_provider = _SequenceProvider(
+        [
+            "[0.12, 0.3, 1.0, 0.86]",
+            "A transit bus is parked along the street with several people nearby.",
+        ]
+    )
+    service = VLMService(settings=Settings(), provider=retry_provider)
+    result = service.describe_scene(
+        image_bytes=b"fake-jpg",
+        scene_context={"objects": [{"label": "bus"}], "scene_facts": ["1 bus detection is present."]},
+    )
+    assert result.description == "A transit bus is parked along the street with several people nearby."
+    assert len(retry_provider.prompts) == 2
+    assert "Verified scene context" in retry_provider.prompts[0][1]
+    assert "Verified scene context" not in retry_provider.prompts[1][1]
+
+    # Fails cleanly after one retry if the second attempt is also invalid.
+    failing_provider = _SequenceProvider(["[0.1, 0.2, 0.3, 0.4]", "   ", "Should never be reached"])
+    failing_service = VLMService(settings=Settings(), provider=failing_provider)
+    with pytest.raises(VLMResponseError) as exc_fail:
+        failing_service.describe_scene(image_bytes=b"fake-jpg", scene_context=None)
+    assert exc_fail.value.reason_code == "empty_response"
+    assert len(failing_provider.prompts) == 2
+
+    # Timeout errors must not trigger fallback retries.
+    timeout_provider = _SequenceProvider([VLMTimeoutError("timed out"), "Never called"])
+    timeout_service = VLMService(settings=Settings(), provider=timeout_provider)
+    with pytest.raises(VLMTimeoutError):
+        timeout_service.describe_scene(image_bytes=b"fake-jpg", scene_context=None)
+    assert len(timeout_provider.prompts) == 1
