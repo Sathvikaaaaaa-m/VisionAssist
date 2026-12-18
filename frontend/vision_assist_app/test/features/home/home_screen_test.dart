@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'package:vision_assist_app/app/router.dart';
+import 'package:vision_assist_app/core/constants/app_routes.dart';
 import 'package:vision_assist_app/core/constants/app_spacing.dart';
 import 'package:vision_assist_app/core/theme/app_theme.dart';
 import 'package:vision_assist_app/features/home/home_screen.dart';

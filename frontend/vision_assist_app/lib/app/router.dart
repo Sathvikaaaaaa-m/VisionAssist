@@ -1,12 +1,12 @@
 import 'package:go_router/go_router.dart';
 
+import '../core/constants/app_routes.dart';
 import '../features/home/home_screen.dart';
 import '../features/image_acquisition/image_acquisition_screen.dart';
 import '../features/live_assistance/live_camera_screen.dart';
 import '../shared/models/image_input.dart';
-import 'app_routes.dart';
 
-export 'app_routes.dart';
+export '../core/constants/app_routes.dart';
 
 /// Destinations reachable from the home screen. Others show placeholder text.
 const Set<String> _availableHomeRoutes = <String>{

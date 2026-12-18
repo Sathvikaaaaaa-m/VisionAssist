@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:vision_assist_app/app/router.dart';
 import 'package:vision_assist_app/features/home/home_screen.dart';
+import 'package:vision_assist_app/features/image_acquisition/image_acquisition_screen.dart';
 import 'package:vision_assist_app/features/image_acquisition/providers/image_acquisition_providers.dart';
 import 'package:vision_assist_app/features/live_assistance/live_camera_screen.dart';
 
@@ -56,6 +57,65 @@ void main() {
     expect(router.state.uri.toString(), AppRoutes.home);
     expect(find.byType(HomeScreen), findsOneWidget);
   });
+
+  testWidgets(
+    'navigates from HomeScreen to configured camera and gallery routes',
+    (WidgetTester tester) async {
+      final camera = FakeCameraGateway();
+      final gallery = FakeGalleryGateway();
+      final files = FakeImageFileService();
+      final router = createAppRouter();
+      addTearDown(router.dispose);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            cameraGatewayProvider.overrideWithValue(camera),
+            galleryGatewayProvider.overrideWithValue(gallery),
+            imageFileServiceProvider.overrideWithValue(files),
+          ],
+          child: MaterialApp.router(routerConfig: router),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Tap Camera action -> navigates to /camera cleanly.
+      await tester.tap(find.text('Start Camera Analysis'));
+      await tester.pumpAndSettle();
+      expect(router.state.uri.toString(), AppRoutes.camera);
+      expect(find.byType(ImageAcquisitionScreen), findsOneWidget);
+
+      // Return home safely, then tap Gallery -> navigates to /gallery cleanly.
+      router.go(AppRoutes.home);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Choose from Gallery'));
+      await tester.pumpAndSettle();
+      expect(router.state.uri.toString(), AppRoutes.gallery);
+      expect(find.byType(ImageAcquisitionScreen), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'shows placeholder feedback for unavailable Settings route on HomeScreen',
+    (WidgetTester tester) async {
+      final router = createAppRouter();
+      addTearDown(router.dispose);
+
+      await tester.pumpWidget(
+        ProviderScope(child: MaterialApp.router(routerConfig: router)),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Settings'));
+      await tester.pumpAndSettle();
+
+      expect(router.state.uri.toString(), AppRoutes.home);
+      expect(
+        find.text('Settings will be available in a future update.'),
+        findsOneWidget,
+      );
+    },
+  );
 
   testWidgets('navigates to /live-assistance and renders LiveCameraScreen', (
     WidgetTester tester,
