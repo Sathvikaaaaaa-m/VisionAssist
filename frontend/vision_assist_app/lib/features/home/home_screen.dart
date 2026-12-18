@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../../app/app_routes.dart';
+import '../../core/constants/app_routes.dart';
 import '../../core/constants/app_spacing.dart';
 import '../../shared/widgets/app_scaffold.dart';
 import '../../shared/widgets/app_section_card.dart';
