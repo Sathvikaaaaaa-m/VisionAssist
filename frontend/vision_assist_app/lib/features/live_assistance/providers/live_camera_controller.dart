@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../image_acquisition/data/camera_gateway.dart';
 import '../../image_acquisition/providers/image_acquisition_providers.dart';
 import 'live_camera_state.dart';
+import 'live_capture_config.dart';
 
 /// Manages the live camera preview lifecycle independently of AI analysis.
 final liveCameraProvider =
@@ -141,8 +142,9 @@ class LiveCameraController extends Notifier<LiveCameraState> {
 
   Future<CameraSession> _openSession(CameraGateway gateway) async {
     _isOpening = true;
+    final quality = ref.read(liveCaptureConfigProvider).cameraQuality;
     try {
-      return await gateway.open();
+      return await gateway.open(quality: quality);
     } finally {
       _isOpening = false;
     }

@@ -40,6 +40,7 @@ class FakeCameraGateway implements CameraGateway {
   /// When set, [open] waits for it before returning.
   Completer<void>? openGate;
   int settingsOpened = 0;
+  CameraQuality? lastOpenedQuality;
   final List<FakeCameraSession> sessions = [];
 
   @override
@@ -52,7 +53,10 @@ class FakeCameraGateway implements CameraGateway {
   Future<void> openSettings() async => settingsOpened++;
 
   @override
-  Future<CameraSession> open() async {
+  Future<CameraSession> open({
+    CameraQuality quality = CameraQuality.high,
+  }) async {
+    lastOpenedQuality = quality;
     await openGate?.future;
     final error = openError;
     if (error != null) throw error;

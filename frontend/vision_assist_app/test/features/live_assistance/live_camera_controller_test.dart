@@ -173,23 +173,12 @@ void main() {
     },
   );
 
-  test(
-    'stop releases active camera session and enters LiveCameraStopped',
-    () async {
-      await controller.start();
-      expect(camera.sessions.single.disposeCount, 0);
+  test('opens camera using configured liveBalanced quality preset', () async {
+    await controller.start();
 
-      await controller.stop();
-
-      expect(state(), isA<LiveCameraStopped>());
-      expect(controller.activeSession, isNull);
-      expect(camera.sessions.single.disposeCount, 1);
-
-      await controller.start();
-      expect(state(), isA<LiveCameraReady>());
-      expect(camera.sessions, hasLength(2));
-    },
-  );
+    expect(state(), isA<LiveCameraReady>());
+    expect(camera.lastOpenedQuality, CameraQuality.liveBalanced);
+  });
 
   test(
     'stop releases active camera session and enters LiveCameraStopped',

@@ -43,7 +43,12 @@ class _SequentialCameraSession implements CameraSession {
 
 class _SequentialCameraGateway extends FakeCameraGateway {
   @override
-  Future<CameraSession> open() async => _SequentialCameraSession();
+  Future<CameraSession> open({
+    CameraQuality quality = CameraQuality.high,
+  }) async {
+    lastOpenedQuality = quality;
+    return _SequentialCameraSession();
+  }
 }
 
 class _FakePeriodicTimer implements Timer {

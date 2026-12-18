@@ -34,7 +34,10 @@ class _SessionCamera extends FakeCameraGateway {
   int _captureId = 0;
 
   @override
-  Future<CameraSession> open() async {
+  Future<CameraSession> open({
+    CameraQuality quality = CameraQuality.high,
+  }) async {
+    lastOpenedQuality = quality;
     await openGate?.future;
     final error = openError;
     if (error != null) throw error;

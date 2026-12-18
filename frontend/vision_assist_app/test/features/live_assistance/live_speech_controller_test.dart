@@ -51,7 +51,12 @@ class _StubCameraSession implements CameraSession {
 
 class _StubCameraGateway extends FakeCameraGateway {
   @override
-  Future<CameraSession> open() async => _StubCameraSession();
+  Future<CameraSession> open({
+    CameraQuality quality = CameraQuality.high,
+  }) async {
+    lastOpenedQuality = quality;
+    return _StubCameraSession();
+  }
 }
 
 class _FakeTimer implements Timer {

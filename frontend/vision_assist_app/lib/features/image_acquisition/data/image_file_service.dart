@@ -31,7 +31,13 @@ class ImageFileService {
         );
       }
       sizeBytes = await file.length();
-      header = await file.openRead(0, 12).expand((chunk) => chunk).toList();
+      // Read only the 12-byte magic header without allocating a file stream.
+      final raf = await file.open();
+      try {
+        header = await raf.read(12);
+      } finally {
+        await raf.close();
+      }
     } on FileSystemException {
       throw const RequestValidationException(
         errorCode: 'unreadable_file',
