@@ -11,6 +11,7 @@ export 'app_routes.dart';
 /// Destinations reachable from the home screen. Others show placeholder text.
 const Set<String> _availableHomeRoutes = <String>{
   AppRoutes.camera,
+  AppRoutes.liveAssistance,
   AppRoutes.gallery,
 };
 

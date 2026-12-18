@@ -19,6 +19,11 @@ final class LiveCameraReady extends LiveCameraState {
   final CameraSession session;
 }
 
+/// Live camera preview and session resources were stopped by the user.
+final class LiveCameraStopped extends LiveCameraState {
+  const LiveCameraStopped();
+}
+
 /// Live camera could not start due to missing permission or hardware error.
 final class LiveCameraError extends LiveCameraState {
   const LiveCameraError({

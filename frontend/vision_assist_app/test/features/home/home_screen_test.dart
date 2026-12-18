@@ -22,14 +22,16 @@ void main() {
         expect(find.byType(AppScaffold), findsOneWidget);
         expect(find.byType(AppSectionCard), findsNWidgets(2));
         expect(find.byType(PrimaryActionButton), findsOneWidget);
-        expect(find.byType(SecondaryActionButton), findsOneWidget);
+        expect(find.byType(SecondaryActionButton), findsNWidgets(2));
 
         expect(find.text('VisionAssist'), findsOneWidget);
         expect(find.text('AI Visual Assistance'), findsOneWidget);
         expect(find.text('Analyze a Scene'), findsOneWidget);
         expect(find.text('Start Camera Analysis'), findsOneWidget);
+        expect(find.text('Start Live Assistance'), findsOneWidget);
         expect(find.text('Choose from Gallery'), findsOneWidget);
         expect(find.byIcon(Icons.camera_alt_outlined), findsOneWidget);
+        expect(find.byIcon(Icons.videocam_outlined), findsOneWidget);
         expect(find.byIcon(Icons.photo_library_outlined), findsOneWidget);
         expect(find.byIcon(Icons.settings_outlined), findsOneWidget);
         expect(find.byTooltip('Settings'), findsOneWidget);
@@ -46,13 +48,20 @@ void main() {
           );
 
           final cameraSize = tester.getSize(find.byType(PrimaryActionButton));
+          final liveSize = tester.getSize(
+            find.widgetWithText(SecondaryActionButton, 'Start Live Assistance'),
+          );
           final gallerySize = tester.getSize(
-            find.byType(SecondaryActionButton),
+            find.widgetWithText(SecondaryActionButton, 'Choose from Gallery'),
           );
           final settingsSize = tester.getSize(find.byTooltip('Settings'));
 
           expect(
             cameraSize.height,
+            greaterThanOrEqualTo(AppSpacing.minTouchTargetSize),
+          );
+          expect(
+            liveSize.height,
             greaterThanOrEqualTo(AppSpacing.minTouchTargetSize),
           );
           expect(
@@ -78,8 +87,15 @@ void main() {
             'Opens camera capture for scene analysis',
           );
 
+          final liveSemantics = tester.getSemantics(
+            find.widgetWithText(SecondaryActionButton, 'Start Live Assistance'),
+          );
+          expect(liveSemantics.flagsCollection.isButton, isTrue);
+          expect(liveSemantics.label, 'Start Live Assistance');
+          expect(liveSemantics.hint, 'Opens periodic live camera assistance');
+
           final gallerySemantics = tester.getSemantics(
-            find.byType(SecondaryActionButton),
+            find.widgetWithText(SecondaryActionButton, 'Choose from Gallery'),
           );
           expect(gallerySemantics.flagsCollection.isButton, isTrue);
           expect(gallerySemantics.label, 'Choose from Gallery');
@@ -122,6 +138,17 @@ void main() {
           findsOneWidget,
         );
 
+        await tester.tap(find.text('Start Live Assistance'));
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Live assistance will be available in a future update.'),
+          findsOneWidget,
+        );
+
+        ScaffoldMessenger.of(tester.element(find.byType(HomeScreen)))
+            .removeCurrentSnackBar();
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text('Choose from Gallery'));
         await tester.tap(find.text('Choose from Gallery'));
         await tester.pumpAndSettle();
         expect(
@@ -153,12 +180,14 @@ void main() {
         );
 
         await tester.tap(find.text('Start Camera Analysis'));
+        await tester.tap(find.text('Start Live Assistance'));
         await tester.tap(find.text('Choose from Gallery'));
         await tester.tap(find.byTooltip('Settings'));
         await tester.pump();
 
         expect(navigatedRoutes, <String>[
           AppRoutes.camera,
+          AppRoutes.liveAssistance,
           AppRoutes.gallery,
           AppRoutes.settings,
         ]);
@@ -214,6 +243,7 @@ void main() {
 
         expect(tester.takeException(), isNull);
         expect(find.text('Start Camera Analysis'), findsOneWidget);
+        expect(find.text('Start Live Assistance'), findsOneWidget);
         expect(find.text('Choose from Gallery'), findsOneWidget);
         expect(find.byTooltip('Settings'), findsOneWidget);
       },
