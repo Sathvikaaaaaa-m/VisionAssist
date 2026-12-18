@@ -8,6 +8,7 @@ import '../../../shared/models/image_input.dart';
 import '../../analysis/providers/analysis_providers.dart';
 import '../data/camera_gateway.dart';
 import '../data/gallery_gateway.dart';
+import '../data/image_file_service.dart';
 import 'image_acquisition_providers.dart';
 import 'image_acquisition_state.dart';
 
@@ -84,8 +85,10 @@ class ImageAcquisitionController extends Notifier<ImageAcquisitionState> {
     final files = ref.read(imageFileServiceProvider);
     final operation = ++_operation;
     state = CameraReady(current.session, isCapturing: true);
+    String? capturedPath;
     try {
       final path = await current.session.capture();
+      capturedPath = path;
       final image = await files.prepare(path, source: ImageSourceType.camera);
       if (!_isCurrent(operation)) {
         await files.deleteCapture(image);
@@ -93,10 +96,13 @@ class ImageAcquisitionController extends Notifier<ImageAcquisitionState> {
       }
       state = ImageReady(image);
     } on CameraGatewayException catch (exc) {
+      await _deleteRawPath(files, capturedPath);
       _failCamera(operation, exc.message);
     } on RequestValidationException catch (exc) {
+      await _deleteRawPath(files, capturedPath);
       _failCamera(operation, exc.message);
     } catch (_) {
+      await _deleteRawPath(files, capturedPath);
       _failCamera(operation, 'The photo could not be captured. Try again.');
     }
     if (_isCurrent(operation)) {
@@ -248,6 +254,18 @@ class ImageAcquisitionController extends Notifier<ImageAcquisitionState> {
     if (image != null) {
       await ref.read(imageFileServiceProvider).deleteCapture(image);
     }
+  }
+
+  Future<void> _deleteRawPath(ImageFileService files, String? path) async {
+    if (path == null) return;
+    await files.deleteCapture(
+      ImageInput(
+        filePath: path,
+        fileName: 'photo.jpg',
+        mimeType: 'image/jpeg',
+        source: ImageSourceType.camera,
+      ),
+    );
   }
 
   AcquisitionFailure _accessFailure(CameraAccess access) {

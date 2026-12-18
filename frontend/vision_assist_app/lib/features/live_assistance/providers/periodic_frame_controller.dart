@@ -193,9 +193,11 @@ class PeriodicFrameController extends Notifier<PeriodicFrameState> {
     _isCaptureInFlight = true;
     state = state.copyWith(isCapturing: true, clearError: true);
 
+    String? capturedPath;
     ImageInput? prepared;
     try {
       final path = await session.capture();
+      capturedPath = path;
       if (!_isActiveEpoch(epoch)) {
         await _deleteRawPath(files, path);
         return;
@@ -225,19 +227,25 @@ class PeriodicFrameController extends Notifier<PeriodicFrameState> {
         clearError: true,
       );
     } on CameraGatewayException catch (exc) {
-      if (prepared != null) {
-        await files.deleteCapture(prepared);
-      }
+      await _cleanupFailedCapture(
+        files,
+        prepared: prepared,
+        rawPath: capturedPath,
+      );
       _recordCaptureError(epoch, exc.message);
     } on RequestValidationException catch (exc) {
-      if (prepared != null) {
-        await files.deleteCapture(prepared);
-      }
+      await _cleanupFailedCapture(
+        files,
+        prepared: prepared,
+        rawPath: capturedPath,
+      );
       _recordCaptureError(epoch, exc.message);
     } catch (_) {
-      if (prepared != null) {
-        await files.deleteCapture(prepared);
-      }
+      await _cleanupFailedCapture(
+        files,
+        prepared: prepared,
+        rawPath: capturedPath,
+      );
       _recordCaptureError(epoch, 'Could not capture a camera frame.');
     } finally {
       if (_isActiveEpoch(epoch)) {
@@ -297,6 +305,18 @@ class PeriodicFrameController extends Notifier<PeriodicFrameState> {
       return true;
     }
     return false;
+  }
+
+  Future<void> _cleanupFailedCapture(
+    ImageFileService files, {
+    required ImageInput? prepared,
+    required String? rawPath,
+  }) async {
+    if (prepared != null) {
+      await files.deleteCapture(prepared);
+    } else if (rawPath != null) {
+      await _deleteRawPath(files, rawPath);
+    }
   }
 
   Future<void> _deleteRawPath(ImageFileService files, String path) async {

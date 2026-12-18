@@ -14,6 +14,21 @@ enum CameraAccess {
   blocked,
 }
 
+/// Capture resolution profile requested from [CameraGateway.open].
+enum CameraQuality {
+  /// High resolution (`ResolutionPreset.veryHigh`) for single-shot captures
+  /// and readable small text.
+  high,
+
+  /// Balanced medium resolution (`ResolutionPreset.medium`, ~480p) tuned for
+  /// periodic live assistance frames to reduce upload size, memory, and CPU
+  /// inference latency.
+  liveBalanced,
+
+  /// Low resolution (`ResolutionPreset.low`) for constrained connections.
+  low,
+}
+
 /// Raised when the camera cannot be opened or used.
 class CameraGatewayException implements Exception {
   const CameraGatewayException(this.message);
@@ -49,7 +64,7 @@ abstract interface class CameraGateway {
   /// Opens the rear camera, or the first available camera if there is none.
   ///
   /// Throws a [CameraGatewayException] when no camera can be opened.
-  Future<CameraSession> open();
+  Future<CameraSession> open({CameraQuality quality = CameraQuality.high});
 }
 
 /// [CameraGateway] backed by the `camera` and `permission_handler` plugins.
@@ -77,7 +92,9 @@ class PluginCameraGateway implements CameraGateway {
   }
 
   @override
-  Future<CameraSession> open() async {
+  Future<CameraSession> open({
+    CameraQuality quality = CameraQuality.high,
+  }) async {
     CameraController? controller;
     try {
       final cameras = await availableCameras();
@@ -92,7 +109,7 @@ class PluginCameraGateway implements CameraGateway {
       );
       controller = CameraController(
         camera,
-        ResolutionPreset.veryHigh,
+        _resolutionPresetFor(quality),
         enableAudio: false,
       );
       await controller.initialize();
@@ -109,6 +126,14 @@ class PluginCameraGateway implements CameraGateway {
         'The camera could not be started on this device. Try again.',
       );
     }
+  }
+
+  static ResolutionPreset _resolutionPresetFor(CameraQuality quality) {
+    return switch (quality) {
+      CameraQuality.high => ResolutionPreset.veryHigh,
+      CameraQuality.liveBalanced => ResolutionPreset.medium,
+      CameraQuality.low => ResolutionPreset.low,
+    };
   }
 }
 

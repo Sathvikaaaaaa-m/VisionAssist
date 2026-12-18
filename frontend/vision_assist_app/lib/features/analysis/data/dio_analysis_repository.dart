@@ -50,13 +50,24 @@ class DioAnalysisRepository implements AnalysisRepository {
       throw const RequestCancelledException();
     }
 
-    final resolvedMimeType = await _validateImageInput(input);
-
-    final multipartFile = await MultipartFile.fromFile(
-      input.filePath,
-      filename: input.fileName,
-      contentType: DioMediaType.parse(resolvedMimeType),
+    final resolvedMimeType = await _validateImageInput(
+      input,
+      cancelToken: cancelToken,
     );
+
+    final MultipartFile multipartFile;
+    try {
+      multipartFile = await MultipartFile.fromFile(
+        input.filePath,
+        filename: input.fileName,
+        contentType: DioMediaType.parse(resolvedMimeType),
+      );
+    } on FileSystemException catch (exc) {
+      if (cancelToken?.isCancelled ?? false) {
+        throw const RequestCancelledException();
+      }
+      throw _mapFileSystemException(exc);
+    }
     final formData = FormData.fromMap(<String, dynamic>{
       _config.analyzeFileField: multipartFile,
     });
@@ -76,7 +87,12 @@ class DioAnalysisRepository implements AnalysisRepository {
     } on ApiException {
       rethrow;
     } on DioException catch (exc) {
-      throw _mapDioException(exc);
+      throw _mapDioException(exc, cancelToken: cancelToken);
+    } on FileSystemException catch (exc) {
+      if (cancelToken?.isCancelled ?? false) {
+        throw const RequestCancelledException();
+      }
+      throw _mapFileSystemException(exc);
     } on FormatException {
       throw const InvalidResponseException();
     } on TypeError {
@@ -86,19 +102,14 @@ class DioAnalysisRepository implements AnalysisRepository {
     }
   }
 
-  Future<String> _validateImageInput(ImageInput input) async {
+  Future<String> _validateImageInput(
+    ImageInput input, {
+    CancelToken? cancelToken,
+  }) async {
     if (input.filePath.trim().isEmpty || input.fileName.trim().isEmpty) {
       throw const RequestValidationException(
         errorCode: 'invalid_image_input',
         message: 'Image file path and name are required.',
-      );
-    }
-
-    final file = File(input.filePath);
-    if (!await file.exists()) {
-      throw const RequestValidationException(
-        errorCode: 'missing_file',
-        message: 'Selected image file does not exist.',
       );
     }
 
@@ -110,7 +121,26 @@ class DioAnalysisRepository implements AnalysisRepository {
       );
     }
 
-    final actualLength = await file.length();
+    final file = File(input.filePath);
+    final int actualLength;
+    try {
+      if (!await file.exists()) {
+        if (cancelToken?.isCancelled ?? false) {
+          throw const RequestCancelledException();
+        }
+        throw const RequestValidationException(
+          errorCode: 'missing_file',
+          message: 'Selected image file does not exist.',
+        );
+      }
+
+      actualLength = await file.length();
+    } on FileSystemException catch (exc) {
+      if (cancelToken?.isCancelled ?? false) {
+        throw const RequestCancelledException();
+      }
+      throw _mapFileSystemException(exc);
+    }
     if (actualLength <= 0) {
       throw const RequestValidationException(
         errorCode: 'empty_file',
@@ -204,7 +234,7 @@ class DioAnalysisRepository implements AnalysisRepository {
     );
   }
 
-  ApiException _mapDioException(DioException exc) {
+  ApiException _mapDioException(DioException exc, {CancelToken? cancelToken}) {
     final requestId = _extractRequestId(exc.response?.headers);
     switch (exc.type) {
       case DioExceptionType.connectionTimeout:
@@ -238,6 +268,12 @@ class DioAnalysisRepository implements AnalysisRepository {
       case DioExceptionType.cancel:
         return RequestCancelledException(requestId: requestId);
       case DioExceptionType.unknown:
+        if (exc.error is FileSystemException) {
+          if (cancelToken?.isCancelled ?? false) {
+            return RequestCancelledException(requestId: requestId);
+          }
+          return _mapFileSystemException(exc.error! as FileSystemException);
+        }
         if (exc.error is FormatException || exc.response != null) {
           return InvalidResponseException(
             statusCode: exc.response?.statusCode,
@@ -246,6 +282,17 @@ class DioAnalysisRepository implements AnalysisRepository {
         }
         return NetworkConnectionException(requestId: requestId);
     }
+  }
+
+  RequestValidationException _mapFileSystemException(FileSystemException exc) {
+    final detail = exc.osError?.message ?? exc.message;
+    final sanitizedDetail = detail.trim();
+    return RequestValidationException(
+      errorCode: 'unreadable_file',
+      message: sanitizedDetail.isEmpty
+          ? 'Selected image file could not be read.'
+          : 'Selected image file could not be read ($sanitizedDetail).',
+    );
   }
 
   HttpApiException _mapBadResponse(Response<dynamic>? response) {

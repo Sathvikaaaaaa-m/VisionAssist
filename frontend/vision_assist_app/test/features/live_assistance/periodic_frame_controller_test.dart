@@ -43,7 +43,10 @@ class _SequentialCameraGateway extends FakeCameraGateway {
   final List<_SequentialCameraSession> liveSessions = [];
 
   @override
-  Future<CameraSession> open() async {
+  Future<CameraSession> open({
+    CameraQuality quality = CameraQuality.high,
+  }) async {
+    lastOpenedQuality = quality;
     await openGate?.future;
     final error = openError;
     if (error != null) throw error;
@@ -294,6 +297,25 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       expect(state().isPaused, isTrue);
       expect(timers.single.isActive, isFalse);
+    },
+  );
+
+  test(
+    'deletes raw captured file when prepare fails with validation error',
+    () async {
+      await cameraController.start();
+      await controller.start();
+      expect(files.deletedPaths, isEmpty);
+
+      files.error = const RequestValidationException(
+        errorCode: 'payload_too_large',
+        message: 'Image exceeds upload limit.',
+      );
+      timers.single.fire();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(state().lastErrorMessage, 'Image exceeds upload limit.');
+      expect(files.deletedPaths, contains('/fake/frame_2.jpg'));
     },
   );
 }

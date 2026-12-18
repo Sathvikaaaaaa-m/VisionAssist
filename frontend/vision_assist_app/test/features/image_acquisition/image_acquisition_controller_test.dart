@@ -47,11 +47,25 @@ void main() {
     test('opens, captures a photo, and releases the camera', () async {
       await controller.start(ImageSourceType.camera);
       expect(state(), isA<CameraReady>());
+      expect(camera.lastOpenedQuality, CameraQuality.high);
 
       await controller.capture();
       final ready = state() as ImageReady;
       expect(ready.image.source, ImageSourceType.camera);
       expect(camera.sessions.single.disposeCount, 1);
+    });
+
+    test('deletes raw capture when validation rejects captured file', () async {
+      await controller.startCamera();
+      files.error = const RequestValidationException(
+        errorCode: 'empty_file',
+        message: 'Empty photo.',
+      );
+
+      await controller.capture();
+
+      expect(state(), isA<AcquisitionFailure>());
+      expect(files.deletedPaths, ['/fake/photo.jpg']);
     });
 
     for (final access in [CameraAccess.denied, CameraAccess.blocked]) {

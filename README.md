@@ -356,3 +356,4 @@ Live CPU verification (downloads/uses `depth-anything/Depth-Anything-V2-Small-hf
   - **PaddleOCR (`PP-OCRv6_medium` with `enable_mkldnn=False`):** ~6.6 s on a 640×480 sign image (2 text regions) and ~17.9 s on an 810×1080 street scene (7 text regions).
 - First request with `EAGER_LOAD_MODELS=false` incurs one-time model initialization overhead before subsequent requests reuse the loaded instances.
 - End-to-end `/analyze` timings with the VLM enabled, and how they relate to the client timeout, are in [docs/analyze_timeouts.md](docs/analyze_timeouts.md).
+- Live Assistance end-to-end stage benchmarks, `ResolutionPreset.medium` / `15s` sampling tuning, resource-cleanup guarantees, and CPU/safety limitations are documented in [docs/live_assistance_performance.md](docs/live_assistance_performance.md).
