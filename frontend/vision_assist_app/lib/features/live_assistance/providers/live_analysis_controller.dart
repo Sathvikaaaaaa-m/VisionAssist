@@ -165,6 +165,22 @@ class LiveAnalysisController extends Notifier<LiveAnalysisState> {
     await ref.read(periodicFrameProvider.notifier).stop();
   }
 
+  /// Resets orchestration back to [LiveAnalysisStatus.idle] before restarting
+  /// the live preview session.
+  void reset() {
+    _generation++;
+    _cancelBackoffTimer();
+    _cancelInFlightRequest('Live analysis reset.');
+    _isInFlight = false;
+
+    state = state.copyWith(
+      status: LiveAnalysisStatus.idle,
+      clearActiveFrame: true,
+      clearRetryAfter: true,
+      clearError: true,
+    );
+  }
+
   Future<void> _processNextAvailableFrame() async {
     while (ref.mounted &&
         state.status == LiveAnalysisStatus.ready &&

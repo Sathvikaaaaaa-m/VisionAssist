@@ -172,4 +172,40 @@ void main() {
       expect(camera.sessions, hasLength(1));
     },
   );
+
+  test(
+    'stop releases active camera session and enters LiveCameraStopped',
+    () async {
+      await controller.start();
+      expect(camera.sessions.single.disposeCount, 0);
+
+      await controller.stop();
+
+      expect(state(), isA<LiveCameraStopped>());
+      expect(controller.activeSession, isNull);
+      expect(camera.sessions.single.disposeCount, 1);
+
+      await controller.start();
+      expect(state(), isA<LiveCameraReady>());
+      expect(camera.sessions, hasLength(2));
+    },
+  );
+
+  test(
+    'stop releases active camera session and enters LiveCameraStopped',
+    () async {
+      await controller.start();
+      expect(camera.sessions.single.disposeCount, 0);
+
+      await controller.stop();
+
+      expect(state(), isA<LiveCameraStopped>());
+      expect(controller.activeSession, isNull);
+      expect(camera.sessions.single.disposeCount, 1);
+
+      await controller.start();
+      expect(state(), isA<LiveCameraReady>());
+      expect(camera.sessions, hasLength(2));
+    },
+  );
 }

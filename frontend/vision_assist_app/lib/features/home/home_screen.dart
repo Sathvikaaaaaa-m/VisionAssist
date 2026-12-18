@@ -21,6 +21,8 @@ class HomeScreen extends StatelessWidget {
 
   static const Map<String, String> _placeholderMessages = <String, String>{
     AppRoutes.camera: 'Camera analysis will be available in a future update.',
+    AppRoutes.liveAssistance:
+        'Live assistance will be available in a future update.',
     AppRoutes.gallery:
         'Gallery image selection will be available in a future update.',
     AppRoutes.settings: 'Settings will be available in a future update.',
@@ -97,6 +99,14 @@ class HomeScreen extends StatelessWidget {
                   semanticHint: 'Opens camera capture for scene analysis',
                   onPressed: () =>
                       _handleRouteAction(context, AppRoutes.camera),
+                ),
+                const SizedBox(height: AppSpacing.md),
+                SecondaryActionButton(
+                  label: 'Start Live Assistance',
+                  icon: Icons.videocam_outlined,
+                  semanticHint: 'Opens periodic live camera assistance',
+                  onPressed: () =>
+                      _handleRouteAction(context, AppRoutes.liveAssistance),
                 ),
                 const SizedBox(height: AppSpacing.md),
                 SecondaryActionButton(

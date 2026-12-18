@@ -5,15 +5,19 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/constants/app_spacing.dart';
 import '../../shared/widgets/app_scaffold.dart';
+import '../../shared/widgets/app_section_card.dart';
 import '../../shared/widgets/error_state_view.dart';
 import '../../shared/widgets/loading_state_view.dart';
+import '../../shared/widgets/primary_action_button.dart';
 import '../../shared/widgets/secondary_action_button.dart';
 import '../image_acquisition/data/camera_gateway.dart';
+import 'providers/live_assistance_session_controller.dart';
+import 'providers/live_assistance_session_state.dart';
 import 'providers/live_camera_controller.dart';
 import 'providers/live_camera_state.dart';
 
-/// Displays the live camera preview and handles app lifecycle transitions
-/// independently of AI scene analysis.
+/// Displays the live camera preview, periodic assistance session status, and
+/// accessible Start / Pause / Resume / Stop controls.
 class LiveCameraScreen extends ConsumerStatefulWidget {
   const LiveCameraScreen({super.key, required this.onExit});
 
@@ -27,18 +31,19 @@ class LiveCameraScreen extends ConsumerStatefulWidget {
 class _LiveCameraScreenState extends ConsumerState<LiveCameraScreen> {
   late final AppLifecycleListener _lifecycleListener;
 
-  LiveCameraController get _controller => ref.read(liveCameraProvider.notifier);
+  LiveCameraController get _cameraController =>
+      ref.read(liveCameraProvider.notifier);
 
   @override
   void initState() {
     super.initState();
     _lifecycleListener = AppLifecycleListener(
-      onPause: () => unawaited(_controller.suspend()),
-      onResume: () => unawaited(_controller.resume()),
+      onPause: () => unawaited(_cameraController.suspend()),
+      onResume: () => unawaited(_cameraController.resume()),
     );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
-        unawaited(_controller.start());
+        unawaited(_cameraController.start());
       }
     });
   }
@@ -51,28 +56,36 @@ class _LiveCameraScreenState extends ConsumerState<LiveCameraScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final state = ref.watch(liveCameraProvider);
-    return switch (state) {
+    final cameraState = ref.watch(liveCameraProvider);
+    final sessionState = ref.watch(liveSessionProvider);
+
+    return switch (cameraState) {
       LiveCameraLoading(:final message) => AppScaffold(
         title: 'Live Assistance',
         scrollable: false,
         body: LoadingStateView(message: message),
       ),
-      LiveCameraReady() => _buildReady(context, state),
-      LiveCameraError() => _buildError(state),
+      LiveCameraReady() => _buildReady(context, cameraState, sessionState),
+      LiveCameraStopped() => _buildStopped(context, sessionState),
+      LiveCameraError() => _buildError(cameraState),
     };
   }
 
-  Widget _buildReady(BuildContext context, LiveCameraReady state) {
+  Widget _buildReady(
+    BuildContext context,
+    LiveCameraReady cameraState,
+    LiveAssistanceSessionState sessionState,
+  ) {
     final theme = Theme.of(context);
+    final sessionController = ref.read(liveSessionProvider.notifier);
     return AppScaffold(
       title: 'Live Assistance',
       scrollable: false,
       body: LayoutBuilder(
         builder: (context, constraints) {
-          final previewHeight = (constraints.maxHeight * 0.58).clamp(
-            180.0,
-            560.0,
+          final previewHeight = (constraints.maxHeight * 0.44).clamp(
+            160.0,
+            440.0,
           );
           return SingleChildScrollView(
             child: ConstrainedBox(
@@ -81,25 +94,59 @@ class _LiveCameraScreenState extends ConsumerState<LiveCameraScreen> {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  SizedBox(
-                    height: previewHeight,
-                    child: Semantics(
-                      container: true,
-                      liveRegion: true,
-                      label:
-                          'Live camera preview active. Point your phone '
-                          'toward your surroundings.',
-                      excludeSemantics: true,
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(
-                          AppSpacing.cardBorderRadius,
-                        ),
-                        child: ColoredBox(
-                          color: theme.colorScheme.surfaceContainerHighest,
-                          child: Center(child: state.session.buildPreview()),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      SizedBox(
+                        height: previewHeight,
+                        child: Semantics(
+                          container: true,
+                          liveRegion: !sessionState.isSessionActive,
+                          label:
+                              'Live camera preview active. Point your phone '
+                              'toward your surroundings.',
+                          excludeSemantics: true,
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(
+                              AppSpacing.cardBorderRadius,
+                            ),
+                            child: ColoredBox(
+                              color: theme.colorScheme.surfaceContainerHighest,
+                              child: Center(
+                                child: cameraState.session.buildPreview(),
+                              ),
+                            ),
+                          ),
                         ),
                       ),
-                    ),
+                      const SizedBox(height: AppSpacing.sm),
+                      AppSectionCard(
+                        icon: _phaseIcon(sessionState.phase),
+                        title: sessionState.statusLabel,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            if (sessionState.statusDetail case final detail?)
+                              Text(
+                                detail,
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                            if (sessionState.noticeMessage
+                                case final notice?) ...[
+                              const SizedBox(height: AppSpacing.xs),
+                              Text(
+                                notice,
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: theme.colorScheme.error,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
                   Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -114,13 +161,7 @@ class _LiveCameraScreenState extends ConsumerState<LiveCameraScreen> {
                         ),
                       ),
                       const SizedBox(height: AppSpacing.md),
-                      SecondaryActionButton(
-                        label: 'Close Live Preview',
-                        icon: Icons.close,
-                        semanticHint:
-                            'Stops live camera preview and returns home',
-                        onPressed: widget.onExit,
-                      ),
+                      ..._buildControlButtons(sessionState, sessionController),
                     ],
                   ),
                 ],
@@ -128,6 +169,116 @@ class _LiveCameraScreenState extends ConsumerState<LiveCameraScreen> {
             ),
           );
         },
+      ),
+    );
+  }
+
+  List<Widget> _buildControlButtons(
+    LiveAssistanceSessionState sessionState,
+    LiveAssistanceSessionController sessionController,
+  ) {
+    if (sessionState.phase == LiveSessionPhase.ready) {
+      return [
+        PrimaryActionButton(
+          label: 'Start Live Assistance',
+          icon: Icons.play_arrow,
+          semanticHint: 'Starts periodic scene analysis and spoken updates',
+          isLoading: sessionState.isTransitioning,
+          loadingSemanticLabel: 'Starting live assistance',
+          onPressed: sessionState.canStart ? sessionController.start : null,
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        SecondaryActionButton(
+          label: 'Close Live Preview',
+          icon: Icons.close,
+          semanticHint: 'Stops live camera preview and returns home',
+          onPressed: widget.onExit,
+        ),
+      ];
+    }
+
+    if (sessionState.phase == LiveSessionPhase.paused) {
+      return [
+        PrimaryActionButton(
+          label: 'Resume Assistance',
+          icon: Icons.play_arrow,
+          semanticHint: 'Resumes periodic scene analysis and spoken updates',
+          isLoading: sessionState.isTransitioning,
+          loadingSemanticLabel: 'Resuming live assistance',
+          onPressed: sessionState.canResume ? sessionController.resume : null,
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        SecondaryActionButton(
+          label: 'Stop Assistance',
+          icon: Icons.stop,
+          semanticHint:
+              'Stops live assistance and releases camera and session resources',
+          onPressed: sessionState.canStop ? sessionController.stop : null,
+        ),
+      ];
+    }
+
+    return [
+      PrimaryActionButton(
+        label: 'Pause Assistance',
+        icon: Icons.pause,
+        semanticHint: 'Pauses frame capture, analysis, and speech',
+        isLoading: sessionState.isTransitioning,
+        loadingSemanticLabel: 'Pausing live assistance',
+        onPressed: sessionState.canPause ? sessionController.pause : null,
+      ),
+      const SizedBox(height: AppSpacing.sm),
+      SecondaryActionButton(
+        label: 'Stop Assistance',
+        icon: Icons.stop,
+        semanticHint:
+            'Stops live assistance and releases camera and session resources',
+        onPressed: sessionState.canStop ? sessionController.stop : null,
+      ),
+    ];
+  }
+
+  Widget _buildStopped(
+    BuildContext context,
+    LiveAssistanceSessionState sessionState,
+  ) {
+    final sessionController = ref.read(liveSessionProvider.notifier);
+    return AppScaffold(
+      title: 'Live Assistance',
+      centerVertically: true,
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          AppSectionCard(
+            icon: Icons.stop_circle_outlined,
+            title: sessionState.statusLabel,
+            child: Text(
+              sessionState.statusDetail ??
+                  'Camera and analysis resources have been released.',
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+          const SizedBox(height: AppSpacing.md),
+          PrimaryActionButton(
+            label: 'Restart Live Preview',
+            icon: Icons.refresh,
+            semanticHint: 'Reopens the live camera preview',
+            isLoading: sessionState.isTransitioning,
+            loadingSemanticLabel: 'Restarting live preview',
+            onPressed: sessionState.isTransitioning
+                ? null
+                : sessionController.restart,
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          SecondaryActionButton(
+            label: 'Go Home',
+            icon: Icons.home_outlined,
+            semanticHint: 'Returns to the home screen',
+            onPressed: widget.onExit,
+          ),
+        ],
       ),
     );
   }
@@ -145,7 +296,9 @@ class _LiveCameraScreenState extends ConsumerState<LiveCameraScreen> {
             message: state.message,
             retryLabel: isBlocked ? 'Open Settings' : 'Try Again',
             retryIcon: isBlocked ? Icons.settings_outlined : Icons.refresh,
-            onRetry: isBlocked ? _controller.openSettings : _controller.start,
+            onRetry: isBlocked
+                ? _cameraController.openSettings
+                : _cameraController.start,
           ),
           const SizedBox(height: AppSpacing.sm),
           SecondaryActionButton(
@@ -158,4 +311,15 @@ class _LiveCameraScreenState extends ConsumerState<LiveCameraScreen> {
       ),
     );
   }
+
+  static IconData _phaseIcon(LiveSessionPhase phase) => switch (phase) {
+    LiveSessionPhase.ready => Icons.visibility_outlined,
+    LiveSessionPhase.running => Icons.record_voice_over_outlined,
+    LiveSessionPhase.analyzing => Icons.auto_awesome_outlined,
+    LiveSessionPhase.backingOff => Icons.hourglass_top_outlined,
+    LiveSessionPhase.paused => Icons.pause_circle_outline,
+    LiveSessionPhase.stopped => Icons.stop_circle_outlined,
+    LiveSessionPhase.initializingCamera => Icons.camera_alt_outlined,
+    LiveSessionPhase.cameraUnavailable => Icons.error_outline,
+  };
 }

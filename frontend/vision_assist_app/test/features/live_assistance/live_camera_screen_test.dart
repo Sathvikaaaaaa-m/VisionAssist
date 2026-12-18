@@ -5,20 +5,30 @@ import 'package:material_ui/material_ui.dart';
 import 'package:vision_assist_app/app/router.dart';
 import 'package:vision_assist_app/core/constants/app_spacing.dart';
 import 'package:vision_assist_app/core/theme/app_theme.dart';
+import 'package:vision_assist_app/features/analysis/providers/analysis_providers.dart';
+import 'package:vision_assist_app/features/analysis/providers/speech_controller.dart';
 import 'package:vision_assist_app/features/home/home_screen.dart';
 import 'package:vision_assist_app/features/image_acquisition/data/camera_gateway.dart';
 import 'package:vision_assist_app/features/image_acquisition/providers/image_acquisition_providers.dart';
 import 'package:vision_assist_app/features/live_assistance/live_camera_screen.dart';
 import 'package:vision_assist_app/shared/widgets/error_state_view.dart';
+import 'package:vision_assist_app/shared/widgets/primary_action_button.dart';
 import 'package:vision_assist_app/shared/widgets/secondary_action_button.dart';
 
+import '../analysis/analysis_fixtures.dart';
 import '../image_acquisition/fakes.dart';
 
 void main() {
   late FakeCameraGateway camera;
+  late FakeImageFileService files;
+  late FakeAnalysisRepository repository;
+  late FakeSpeechGateway speechGateway;
 
   setUp(() {
     camera = FakeCameraGateway();
+    files = FakeImageFileService();
+    repository = FakeAnalysisRepository();
+    speechGateway = FakeSpeechGateway();
   });
 
   Future<void> pumpLiveScreen(
@@ -29,7 +39,12 @@ void main() {
   }) async {
     await tester.pumpWidget(
       ProviderScope(
-        overrides: [cameraGatewayProvider.overrideWithValue(camera)],
+        overrides: [
+          cameraGatewayProvider.overrideWithValue(camera),
+          imageFileServiceProvider.overrideWithValue(files),
+          analysisRepositoryProvider.overrideWithValue(repository),
+          speechGatewayProvider.overrideWithValue(speechGateway),
+        ],
         child: MaterialApp(
           theme: theme ?? AppTheme.lightTheme,
           builder: (context, child) => MediaQuery(
@@ -53,13 +68,20 @@ void main() {
 
       expect(find.text('Live Assistance'), findsOneWidget);
       expect(find.byKey(const Key('camera-preview')), findsOneWidget);
+      expect(find.text('Camera preview ready'), findsOneWidget);
+      expect(find.text('Start Live Assistance'), findsOneWidget);
       expect(find.textContaining('obstacle avoidance'), findsOneWidget);
       expect(find.text('Close Live Preview'), findsOneWidget);
       expect(
         find.bySemanticsLabel(RegExp('Live camera preview active')),
         findsOneWidget,
       );
+      final startSize = tester.getSize(find.byType(PrimaryActionButton));
       final closeSize = tester.getSize(find.byType(SecondaryActionButton));
+      expect(
+        startSize.height,
+        greaterThanOrEqualTo(AppSpacing.minTouchTargetSize),
+      );
       expect(
         closeSize.height,
         greaterThanOrEqualTo(AppSpacing.minTouchTargetSize),
@@ -116,6 +138,76 @@ void main() {
     await tester.pumpAndSettle();
     expect(camera.sessions, hasLength(2));
     expect(find.byKey(const Key('camera-preview')), findsOneWidget);
+  });
+
+  testWidgets(
+    'starts, pauses, resumes, and stops live assistance from controls',
+    (tester) async {
+      await pumpLiveScreen(tester);
+      expect(find.text('Start Live Assistance'), findsOneWidget);
+
+      await tester.tap(find.text('Start Live Assistance'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Pause Assistance'), findsOneWidget);
+      expect(find.text('Stop Assistance'), findsOneWidget);
+      expect(
+        speechGateway.calls,
+        contains('speak: A quiet street is visible.'),
+      );
+
+      await tester.tap(find.text('Pause Assistance'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Live assistance paused'), findsOneWidget);
+      expect(find.text('Resume Assistance'), findsOneWidget);
+      expect(find.text('Stop Assistance'), findsOneWidget);
+
+      await tester.tap(find.text('Resume Assistance'));
+      await tester.pumpAndSettle();
+      expect(find.text('Pause Assistance'), findsOneWidget);
+
+      await tester.tap(find.text('Stop Assistance'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Live assistance stopped'), findsOneWidget);
+      expect(find.text('Restart Live Preview'), findsOneWidget);
+      expect(find.text('Go Home'), findsOneWidget);
+      expect(camera.sessions.single.disposeCount, 1);
+
+      await tester.tap(find.text('Restart Live Preview'));
+      await tester.pumpAndSettle();
+      expect(find.text('Start Live Assistance'), findsOneWidget);
+      expect(camera.sessions, hasLength(2));
+    },
+  );
+
+  testWidgets('opens Live Assistance from HomeScreen via GoRouter', (
+    tester,
+  ) async {
+    final router = createAppRouter();
+    addTearDown(router.dispose);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          cameraGatewayProvider.overrideWithValue(camera),
+          imageFileServiceProvider.overrideWithValue(files),
+          analysisRepositoryProvider.overrideWithValue(repository),
+          speechGatewayProvider.overrideWithValue(speechGateway),
+        ],
+        child: MaterialApp.router(
+          theme: AppTheme.lightTheme,
+          routerConfig: router,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Start Live Assistance'));
+    await tester.pumpAndSettle();
+    expect(find.byType(LiveCameraScreen), findsOneWidget);
+    expect(find.text('Start Live Assistance'), findsOneWidget);
   });
 
   testWidgets(

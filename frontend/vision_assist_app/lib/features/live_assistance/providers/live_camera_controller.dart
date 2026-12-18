@@ -80,6 +80,17 @@ class LiveCameraController extends Notifier<LiveCameraState> {
   /// Opens system application settings so the user can grant camera permission.
   Future<void> openSettings() => ref.read(cameraGatewayProvider).openSettings();
 
+  /// Releases camera resources immediately and transitions to [LiveCameraStopped].
+  Future<void> stop() async {
+    _operation++;
+    _resumeOnForeground = false;
+    _isOpening = false;
+    await _releaseCamera();
+    if (ref.mounted) {
+      state = const LiveCameraStopped();
+    }
+  }
+
   /// Releases camera resources when the application moves to the background.
   Future<void> suspend() async {
     if (_isSuspended) return;
