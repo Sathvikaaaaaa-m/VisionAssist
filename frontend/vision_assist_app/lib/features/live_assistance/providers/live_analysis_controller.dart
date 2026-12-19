@@ -83,6 +83,7 @@ class LiveAnalysisController extends Notifier<LiveAnalysisState> {
 
     state = state.copyWith(
       status: LiveAnalysisStatus.ready,
+      clearLatestResponse: true,
       clearActiveFrame: true,
       clearRetryAfter: true,
       clearError: true,
@@ -156,6 +157,7 @@ class LiveAnalysisController extends Notifier<LiveAnalysisState> {
 
     state = state.copyWith(
       status: LiveAnalysisStatus.stopped,
+      clearLatestResponse: true,
       clearActiveFrame: true,
       clearRetryAfter: true,
       clearError: true,
@@ -175,6 +177,7 @@ class LiveAnalysisController extends Notifier<LiveAnalysisState> {
 
     state = state.copyWith(
       status: LiveAnalysisStatus.idle,
+      clearLatestResponse: true,
       clearActiveFrame: true,
       clearRetryAfter: true,
       clearError: true,
