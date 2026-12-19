@@ -142,4 +142,96 @@ void main() {
     expect(find.byType(LiveCameraScreen), findsOneWidget);
     expect(camera.sessions, hasLength(1));
   });
+
+  for (final route in [
+    '/unknown',
+    AppRoutes.onboarding,
+    AppRoutes.analysis,
+    AppRoutes.settings,
+  ]) {
+    testWidgets('shows accessible fallback for $route', (tester) async {
+      final router = createAppRouter();
+      addTearDown(router.dispose);
+
+      await tester.pumpWidget(
+        ProviderScope(child: MaterialApp.router(routerConfig: router)),
+      );
+      await tester.pumpAndSettle();
+
+      router.go(route);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Page unavailable'), findsOneWidget);
+      expect(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is Semantics && widget.properties.liveRegion == true,
+        ),
+        findsWidgets,
+      );
+
+      await tester.tap(find.text('Return Home'));
+      await tester.pumpAndSettle();
+
+      expect(router.state.uri.toString(), AppRoutes.home);
+      expect(find.byType(HomeScreen), findsOneWidget);
+    });
+  }
+
+  for (final route in [
+    AppRoutes.camera,
+    AppRoutes.gallery,
+    AppRoutes.liveAssistance,
+  ]) {
+    testWidgets('$route exits by popping or returning home', (tester) async {
+      final router = createAppRouter();
+      addTearDown(router.dispose);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            cameraGatewayProvider.overrideWithValue(FakeCameraGateway()),
+            galleryGatewayProvider.overrideWithValue(FakeGalleryGateway()),
+            imageFileServiceProvider.overrideWithValue(FakeImageFileService()),
+          ],
+          child: MaterialApp.router(routerConfig: router),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      void exitScreen() {
+        if (route == AppRoutes.liveAssistance) {
+          tester
+              .widget<LiveCameraScreen>(find.byType(LiveCameraScreen))
+              .onExit();
+        } else {
+          tester
+              .widget<ImageAcquisitionScreen>(
+                find.byType(ImageAcquisitionScreen),
+              )
+              .onExit();
+        }
+      }
+
+      const previous = '/?from=test';
+      router.go(previous);
+      await tester.pumpAndSettle();
+
+      router.push(route);
+      await tester.pumpAndSettle();
+      expect(router.canPop(), isTrue);
+
+      exitScreen();
+      await tester.pumpAndSettle();
+      expect(router.state.uri.toString(), previous);
+
+      router.go(route);
+      await tester.pumpAndSettle();
+      expect(router.canPop(), isFalse);
+
+      exitScreen();
+      await tester.pumpAndSettle();
+      expect(router.state.uri.toString(), AppRoutes.home);
+    });
+  }
 }

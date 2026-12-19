@@ -1,4 +1,5 @@
 import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../core/constants/app_routes.dart';
 import '../features/home/home_screen.dart';
@@ -6,10 +7,12 @@ import '../features/image_acquisition/image_acquisition_screen.dart';
 import '../features/live_assistance/live_camera_screen.dart';
 import '../features/settings/settings_screen.dart';
 import '../shared/models/image_input.dart';
+import '../shared/widgets/app_scaffold.dart';
+import '../shared/widgets/error_state_view.dart';
 
 export '../core/constants/app_routes.dart';
 
-/// Destinations reachable from the home screen. Others show placeholder text.
+/// Destinations reachable from the home screen.
 const Set<String> _availableHomeRoutes = <String>{
   AppRoutes.camera,
   AppRoutes.liveAssistance,
@@ -17,10 +20,30 @@ const Set<String> _availableHomeRoutes = <String>{
   AppRoutes.settings,
 };
 
+void _exitToPreviousOrHome(BuildContext context) {
+  if (context.canPop()) {
+    context.pop();
+  } else {
+    context.go(AppRoutes.home);
+  }
+}
+
 /// Builds the application's GoRouter configuration.
 GoRouter createAppRouter() {
   return GoRouter(
     initialLocation: AppRoutes.home,
+    errorBuilder: (context, state) => AppScaffold(
+      title: 'VisionAssist',
+      automaticallyImplyLeading: false,
+      scrollable: false,
+      body: ErrorStateView(
+        title: 'Page unavailable',
+        message: 'This page is not available. Return home to continue.',
+        retryLabel: 'Return Home',
+        retryIcon: Icons.home_outlined,
+        onRetry: () => context.go(AppRoutes.home),
+      ),
+    ),
     routes: [
       GoRoute(
         path: AppRoutes.home,
@@ -35,23 +58,21 @@ GoRouter createAppRouter() {
         name: 'camera',
         builder: (context, state) => ImageAcquisitionScreen(
           source: ImageSourceType.camera,
-          onExit: () => context.go(AppRoutes.home),
+          onExit: () => _exitToPreviousOrHome(context),
         ),
       ),
       GoRoute(
         path: AppRoutes.liveAssistance,
         name: 'liveAssistance',
-        builder: (context, state) => LiveCameraScreen(
-          onExit: () =>
-              context.canPop() ? context.pop() : context.go(AppRoutes.home),
-        ),
+        builder: (context, state) =>
+            LiveCameraScreen(onExit: () => _exitToPreviousOrHome(context)),
       ),
       GoRoute(
         path: AppRoutes.gallery,
         name: 'gallery',
         builder: (context, state) => ImageAcquisitionScreen(
           source: ImageSourceType.gallery,
-          onExit: () => context.go(AppRoutes.home),
+          onExit: () => _exitToPreviousOrHome(context),
         ),
       ),
       GoRoute(
