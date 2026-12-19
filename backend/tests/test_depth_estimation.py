@@ -231,3 +231,21 @@ def test_associate_objects_with_depth_and_edge_cases() -> None:
     assert associated[2]["relative_depth"] is None
     assert associated[3]["relative_depth"] is None
     assert associate_objects_with_depth([], depth_map) == []
+
+
+@pytest.mark.parametrize(("height", "width"), [(1, 10), (10, 1), (1, 1)])
+def test_depth_preserves_2d_shape_for_narrow_images(height: int, width: int) -> None:
+    """Verify 1xN, Nx1, and 1x1 images preserve a 2D (height, width) depth map."""
+    fake_model = _FakeDepthModel()
+    estimator = DepthEstimator(pipeline_factory=lambda *_: (_FakeProcessor(), fake_model))
+    img = np.zeros((height, width, 3), dtype=np.uint8)
+
+    result = estimator.estimate(img)
+
+    assert result.width == width
+    assert result.height == height
+    assert result.raw_depth_map.ndim == 2
+    assert result.raw_depth_map.shape == (height, width)
+    assert result.normalized_depth_map.ndim == 2
+    assert result.normalized_depth_map.shape == (height, width)
+    assert np.all(np.isfinite(result.normalized_depth_map))
