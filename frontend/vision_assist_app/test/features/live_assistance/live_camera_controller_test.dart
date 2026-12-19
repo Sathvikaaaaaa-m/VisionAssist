@@ -10,8 +10,22 @@ import 'package:vision_assist_app/features/live_assistance/providers/live_camera
 
 import '../image_acquisition/fakes.dart';
 
+class _ControllableSession extends FakeCameraSession {
+  Completer<void>? disposeGate;
+
+  @override
+  Future<void> dispose() async {
+    final gate = disposeGate;
+    if (gate != null) {
+      await gate.future;
+    }
+    disposeCount++;
+  }
+}
+
 class _DelayedPermissionCameraGateway extends FakeCameraGateway {
   Completer<CameraAccess>? accessGate;
+  Completer<void>? nextDisposeGate;
   int requestAccessCalls = 0;
 
   @override
@@ -22,6 +36,20 @@ class _DelayedPermissionCameraGateway extends FakeCameraGateway {
       return gate.future;
     }
     return super.requestAccess();
+  }
+
+  @override
+  Future<CameraSession> open({
+    CameraQuality quality = CameraQuality.high,
+  }) async {
+    lastOpenedQuality = quality;
+    await openGate?.future;
+    final error = openError;
+    if (error != null) throw error;
+    final session = _ControllableSession()..disposeGate = nextDisposeGate;
+    nextDisposeGate = null;
+    sessions.add(session);
+    return session;
   }
 }
 
@@ -197,4 +225,136 @@ void main() {
       expect(camera.sessions, hasLength(2));
     },
   );
+
+  group('BUG-008 suspend during start async gaps', () {
+    test('defers camera open cleanly when suspended during delayed session.dispose()', () async {
+      final disposeGate = Completer<void>();
+      camera.nextDisposeGate = disposeGate;
+
+      await controller.start();
+      expect(camera.sessions, hasLength(1));
+      expect(camera.requestAccessCalls, 1);
+
+      // Restarting enters _releaseCamera() and awaits delayed dispose().
+      final restartFuture = controller.start();
+      await Future<void>.delayed(Duration.zero);
+
+      await controller.suspend();
+      disposeGate.complete();
+      await restartFuture;
+
+      // Must neither prompt nor open a new session while suspended.
+      expect(camera.sessions, hasLength(1));
+      expect(camera.sessions.single.disposeCount, 1);
+      expect(camera.requestAccessCalls, 1);
+      expect(controller.activeSession, isNull);
+      expect(state(), isA<LiveCameraLoading>());
+
+      await controller.resume();
+      expect(state(), isA<LiveCameraReady>());
+      expect(camera.sessions, hasLength(2));
+    });
+
+    test('opens only one session on quick suspend/resume bounce during delayed dispose()', () async {
+      final disposeGate = Completer<void>();
+      camera.nextDisposeGate = disposeGate;
+
+      await controller.start();
+      final restartFuture = controller.start();
+      await Future<void>.delayed(Duration.zero);
+
+      await controller.suspend();
+      await controller.resume();
+      disposeGate.complete();
+      await restartFuture;
+
+      expect(state(), isA<LiveCameraReady>());
+      expect(camera.sessions, hasLength(2));
+    });
+
+    test('defers opening until resume if granted permission resolves while suspended', () async {
+      camera.accessGate = Completer<CameraAccess>();
+
+      final startFuture = controller.start();
+      await Future<void>.delayed(Duration.zero);
+
+      await controller.suspend();
+      camera.accessGate!.complete(CameraAccess.granted);
+      await startFuture;
+
+      expect(camera.sessions, isEmpty);
+      expect(controller.activeSession, isNull);
+
+      camera.accessGate = null;
+      await controller.resume();
+      expect(state(), isA<LiveCameraReady>());
+      expect(camera.sessions, hasLength(1));
+    });
+  });
+
+  group('BUG-008 suspend during start async gaps', () {
+    test('defers camera open cleanly when suspended during delayed session.dispose()', () async {
+      final disposeGate = Completer<void>();
+      camera.nextDisposeGate = disposeGate;
+
+      await controller.start();
+      expect(camera.sessions, hasLength(1));
+      expect(camera.requestAccessCalls, 1);
+
+      // Restarting enters _releaseCamera() and awaits delayed dispose().
+      final restartFuture = controller.start();
+      await Future<void>.delayed(Duration.zero);
+
+      await controller.suspend();
+      disposeGate.complete();
+      await restartFuture;
+
+      // Must neither prompt nor open a new session while suspended.
+      expect(camera.sessions, hasLength(1));
+      expect(camera.sessions.single.disposeCount, 1);
+      expect(camera.requestAccessCalls, 1);
+      expect(controller.activeSession, isNull);
+      expect(state(), isA<LiveCameraLoading>());
+
+      await controller.resume();
+      expect(state(), isA<LiveCameraReady>());
+      expect(camera.sessions, hasLength(2));
+    });
+
+    test('opens only one session on quick suspend/resume bounce during delayed dispose()', () async {
+      final disposeGate = Completer<void>();
+      camera.nextDisposeGate = disposeGate;
+
+      await controller.start();
+      final restartFuture = controller.start();
+      await Future<void>.delayed(Duration.zero);
+
+      await controller.suspend();
+      await controller.resume();
+      disposeGate.complete();
+      await restartFuture;
+
+      expect(state(), isA<LiveCameraReady>());
+      expect(camera.sessions, hasLength(2));
+    });
+
+    test('defers opening until resume if granted permission resolves while suspended', () async {
+      camera.accessGate = Completer<CameraAccess>();
+
+      final startFuture = controller.start();
+      await Future<void>.delayed(Duration.zero);
+
+      await controller.suspend();
+      camera.accessGate!.complete(CameraAccess.granted);
+      await startFuture;
+
+      expect(camera.sessions, isEmpty);
+      expect(controller.activeSession, isNull);
+
+      camera.accessGate = null;
+      await controller.resume();
+      expect(state(), isA<LiveCameraReady>());
+      expect(camera.sessions, hasLength(1));
+    });
+  });
 }

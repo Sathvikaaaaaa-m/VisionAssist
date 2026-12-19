@@ -40,6 +40,10 @@ class LiveCameraController extends Notifier<LiveCameraState> {
 
   /// Checks/requests camera permission and opens the live camera preview.
   Future<void> start() async {
+    if (_isRequestingAccess) {
+      return;
+    }
+
     final gateway = ref.read(cameraGatewayProvider);
     final operation = ++_operation;
     _resumeOnForeground = false;
@@ -47,6 +51,10 @@ class LiveCameraController extends Notifier<LiveCameraState> {
 
     await _releaseCamera();
     if (!_isCurrent(operation)) return;
+    if (_isSuspended) {
+      _resumeOnForeground = true;
+      return;
+    }
 
     try {
       final access = await _requestAccess(gateway);
@@ -54,6 +62,10 @@ class LiveCameraController extends Notifier<LiveCameraState> {
 
       if (access != CameraAccess.granted) {
         state = _accessError(access);
+        return;
+      }
+      if (_isSuspended) {
+        _resumeOnForeground = true;
         return;
       }
 
