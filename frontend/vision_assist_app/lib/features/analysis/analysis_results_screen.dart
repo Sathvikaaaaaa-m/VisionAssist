@@ -20,15 +20,17 @@ class AnalysisResultsScreen extends ConsumerStatefulWidget {
   const AnalysisResultsScreen({
     super.key,
     required this.response,
-    required this.imagePath,
-    required this.onAnalyzeAnother,
+    this.imagePath,
+    this.onAnalyzeAnother,
     required this.onExit,
+    this.exitLabel = 'Go Home',
   });
 
   final AnalyzeResponse response;
-  final String imagePath;
-  final VoidCallback onAnalyzeAnother;
+  final String? imagePath;
+  final VoidCallback? onAnalyzeAnother;
   final VoidCallback onExit;
+  final String exitLabel;
 
   @override
   ConsumerState<AnalysisResultsScreen> createState() =>
@@ -150,6 +152,9 @@ class _AnalysisResultsScreenState extends ConsumerState<AnalysisResultsScreen> {
           ImagePreviewContainer(
             imagePath: widget.imagePath,
             semanticLabel: 'Analyzed image',
+            placeholderText: 'Original image not available on this device.',
+            errorText:
+                'Saved image file is no longer available on this device.',
           ),
           gap,
           const Text(
@@ -157,15 +162,19 @@ class _AnalysisResultsScreenState extends ConsumerState<AnalysisResultsScreen> {
             textAlign: TextAlign.center,
           ),
           gap,
-          PrimaryActionButton(
-            label: 'Analyze Another Image',
-            icon: Icons.refresh,
-            onPressed: widget.onAnalyzeAnother,
-          ),
-          gap,
+          if (widget.onAnalyzeAnother case final onAnalyzeAnother?) ...[
+            PrimaryActionButton(
+              label: 'Analyze Another Image',
+              icon: Icons.refresh,
+              onPressed: onAnalyzeAnother,
+            ),
+            gap,
+          ],
           SecondaryActionButton(
-            label: 'Go Home',
-            icon: Icons.home_outlined,
+            label: widget.exitLabel,
+            icon: widget.onAnalyzeAnother == null
+                ? Icons.arrow_back
+                : Icons.home_outlined,
             onPressed: widget.onExit,
           ),
         ],

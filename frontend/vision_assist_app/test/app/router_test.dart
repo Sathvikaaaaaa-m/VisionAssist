@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:vision_assist_app/app/router.dart';
+import 'package:vision_assist_app/features/history/history_screen.dart';
 import 'package:vision_assist_app/features/home/home_screen.dart';
 import 'package:vision_assist_app/features/image_acquisition/image_acquisition_screen.dart';
 import 'package:vision_assist_app/features/image_acquisition/providers/image_acquisition_providers.dart';
@@ -20,6 +21,7 @@ void main() {
       AppRoutes.liveAssistance,
       AppRoutes.gallery,
       AppRoutes.analysis,
+      AppRoutes.history,
       AppRoutes.settings,
     ];
 
@@ -30,6 +32,7 @@ void main() {
       expect(AppRoutes.liveAssistance, '/live-assistance');
       expect(AppRoutes.gallery, '/gallery');
       expect(AppRoutes.analysis, '/analysis');
+      expect(AppRoutes.history, '/history');
       expect(AppRoutes.settings, '/settings');
     });
 
@@ -143,12 +146,7 @@ void main() {
     expect(camera.sessions, hasLength(1));
   });
 
-  for (final route in [
-    '/unknown',
-    AppRoutes.onboarding,
-    AppRoutes.analysis,
-    AppRoutes.settings,
-  ]) {
+  for (final route in ['/unknown', AppRoutes.onboarding]) {
     testWidgets('shows accessible fallback for $route', (tester) async {
       final router = createAppRouter();
       addTearDown(router.dispose);
@@ -234,4 +232,58 @@ void main() {
       expect(router.state.uri.toString(), AppRoutes.home);
     });
   }
+
+  testWidgets(
+    'navigates from HomeScreen to /history and handles /analysis without extra',
+    (WidgetTester tester) async {
+      final router = createAppRouter();
+      addTearDown(router.dispose);
+
+      await tester.pumpWidget(
+        ProviderScope(child: MaterialApp.router(routerConfig: router)),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(find.text('Analysis History'));
+      await tester.tap(find.text('Analysis History'));
+      await tester.pumpAndSettle();
+      expect(router.state.uri.toString(), AppRoutes.history);
+      expect(find.byType(HistoryScreen), findsOneWidget);
+
+      // Navigating directly to /analysis with no extra renders safe fallback.
+      router.go(AppRoutes.analysis);
+      await tester.pumpAndSettle();
+      expect(find.text('Analysis unavailable'), findsOneWidget);
+      await tester.tap(find.text('Return Home'));
+      await tester.pumpAndSettle();
+      expect(router.state.uri.toString(), AppRoutes.home);
+    },
+  );
+
+  testWidgets(
+    'navigates from HomeScreen to /history and handles /analysis without extra',
+    (WidgetTester tester) async {
+      final router = createAppRouter();
+      addTearDown(router.dispose);
+
+      await tester.pumpWidget(
+        ProviderScope(child: MaterialApp.router(routerConfig: router)),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(find.text('Analysis History'));
+      await tester.tap(find.text('Analysis History'));
+      await tester.pumpAndSettle();
+      expect(router.state.uri.toString(), AppRoutes.history);
+      expect(find.byType(HistoryScreen), findsOneWidget);
+
+      // Navigating directly to /analysis with no extra renders safe fallback.
+      router.go(AppRoutes.analysis);
+      await tester.pumpAndSettle();
+      expect(find.text('Analysis unavailable'), findsOneWidget);
+      await tester.tap(find.text('Return Home'));
+      await tester.pumpAndSettle();
+      expect(router.state.uri.toString(), AppRoutes.home);
+    },
+  );
 }

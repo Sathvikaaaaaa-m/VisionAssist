@@ -25,6 +25,7 @@ class HomeScreen extends StatelessWidget {
         'Live assistance will be available in a future update.',
     AppRoutes.gallery:
         'Gallery image selection will be available in a future update.',
+    AppRoutes.history: 'Analysis history will be available in a future update.',
     AppRoutes.settings: 'Settings will be available in a future update.',
   };
 
@@ -117,6 +118,14 @@ class HomeScreen extends StatelessWidget {
                   semanticHint: 'Select an existing image from your device',
                   onPressed: () =>
                       _handleRouteAction(context, AppRoutes.gallery),
+                ),
+                const SizedBox(height: AppSpacing.md),
+                SecondaryActionButton(
+                  label: 'Analysis History',
+                  icon: Icons.history,
+                  semanticHint: 'Opens previously saved scene analysis results',
+                  onPressed: () =>
+                      _handleRouteAction(context, AppRoutes.history),
                 ),
               ],
             ),

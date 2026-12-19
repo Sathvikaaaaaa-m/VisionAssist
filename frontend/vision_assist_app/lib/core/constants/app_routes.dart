@@ -19,9 +19,12 @@ abstract final class AppRoutes {
   /// Device gallery image selection workflow.
   static const String gallery = '/gallery';
 
-  /// Reserved for a standalone analysis route; not currently registered.
+  /// AI scene analysis progress, results, and spoken description screen.
   static const String analysis = '/analysis';
 
-  /// Reserved for future settings; not currently registered.
+  /// Saved local single-shot analysis history screen.
+  static const String history = '/history';
+
+  /// Speech, accessibility, and application preferences screen.
   static const String settings = '/settings';
 }

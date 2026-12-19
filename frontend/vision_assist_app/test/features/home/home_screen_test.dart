@@ -22,7 +22,7 @@ void main() {
         expect(find.byType(AppScaffold), findsOneWidget);
         expect(find.byType(AppSectionCard), findsNWidgets(2));
         expect(find.byType(PrimaryActionButton), findsOneWidget);
-        expect(find.byType(SecondaryActionButton), findsNWidgets(2));
+        expect(find.byType(SecondaryActionButton), findsNWidgets(3));
 
         expect(find.text('VisionAssist'), findsOneWidget);
         expect(find.text('AI Visual Assistance'), findsOneWidget);
@@ -30,9 +30,11 @@ void main() {
         expect(find.text('Start Camera Analysis'), findsOneWidget);
         expect(find.text('Start Live Assistance'), findsOneWidget);
         expect(find.text('Choose from Gallery'), findsOneWidget);
+        expect(find.text('Analysis History'), findsOneWidget);
         expect(find.byIcon(Icons.camera_alt_outlined), findsOneWidget);
         expect(find.byIcon(Icons.videocam_outlined), findsOneWidget);
         expect(find.byIcon(Icons.photo_library_outlined), findsOneWidget);
+        expect(find.byIcon(Icons.history), findsOneWidget);
         expect(find.byIcon(Icons.settings_outlined), findsOneWidget);
         expect(find.byTooltip('Settings'), findsOneWidget);
       },
@@ -182,6 +184,11 @@ void main() {
         await tester.tap(find.text('Start Camera Analysis'));
         await tester.tap(find.text('Start Live Assistance'));
         await tester.tap(find.text('Choose from Gallery'));
+        await tester.ensureVisible(find.text('Analysis History'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Analysis History'));
+        await tester.ensureVisible(find.byTooltip('Settings'));
+        await tester.pumpAndSettle();
         await tester.tap(find.byTooltip('Settings'));
         await tester.pump();
 
@@ -189,6 +196,7 @@ void main() {
           AppRoutes.camera,
           AppRoutes.liveAssistance,
           AppRoutes.gallery,
+          AppRoutes.history,
           AppRoutes.settings,
         ]);
       },
