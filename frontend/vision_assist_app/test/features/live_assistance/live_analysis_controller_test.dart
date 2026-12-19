@@ -411,7 +411,15 @@ void main() {
 
       expect(repository.cancelTokens.last!.isCancelled, isTrue);
       expect(state().status, LiveAnalysisStatus.stopped);
+      expect(state().latestResponse, isNull);
+      expect(state().latestFrameSequence, isNull);
       expect(captureTimers.last.isActive, isFalse);
+
+      // Reset keeps latestResponse null and start clears any stale state while preserving pause/resume intra-session state.
+      controller.reset();
+      expect(state().status, LiveAnalysisStatus.idle);
+      expect(state().latestResponse, isNull);
+      expect(state().latestFrameSequence, isNull);
     },
   );
 

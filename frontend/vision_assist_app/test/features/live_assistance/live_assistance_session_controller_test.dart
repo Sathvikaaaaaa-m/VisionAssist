@@ -247,4 +247,80 @@ void main() {
     expect(camera.sessions, hasLength(2));
     expect(camera.sessions.last.disposeCount, 0);
   });
+
+  test('clears latestResponse on stop, restart, and start without emitting stale speech', () async {
+    await container.read(liveCameraProvider.notifier).start();
+    await sessionController.start();
+    await flush();
+
+    expect(container.read(liveAnalysisProvider).latestResponse, isNotNull);
+    expect(container.read(liveAnalysisProvider).latestFrameSequence, isNotNull);
+    expect(speechGateway.calls, contains('speak: Scene update 1.'));
+
+    // Stopping must clear prior latestResponse and latestFrameSequence.
+    await sessionController.stop();
+    await flush();
+    expect(container.read(liveAnalysisProvider).latestResponse, isNull);
+    expect(container.read(liveAnalysisProvider).latestFrameSequence, isNull);
+
+    // Restarting resets analysis orchestration with empty latestResponse.
+    await sessionController.restart();
+    await flush();
+    expect(container.read(liveAnalysisProvider).latestResponse, isNull);
+    expect(container.read(liveAnalysisProvider).latestFrameSequence, isNull);
+
+    // Start a new session while the first upload is still pending.
+    final gate = Completer<AnalyzeResponse>();
+    repository.gate = gate;
+    final callsBeforeRestartStart = speechGateway.calls.length;
+
+    unawaited(sessionController.start());
+    await flush();
+
+    expect(state().phase, LiveSessionPhase.analyzing);
+    // Zero stale descriptions spoken before the fresh upload finishes.
+    expect(
+      speechGateway.calls
+          .sublist(callsBeforeRestartStart)
+          .where((call) => call.startsWith('speak:')),
+      isEmpty,
+    );
+
+    // A new frame with the same wording as the stopped session speaks normally.
+    gate.complete(
+      AnalyzeResponse(
+        requestId: 'req-fresh',
+        status: AnalyzeOverallStatus.success,
+        message: 'Analysis completed.',
+        image: const ImageMetadata(format: 'JPEG', width: 640, height: 480),
+        analysis: const AnalysisResult(sceneDescription: 'Scene update 1.'),
+        moduleStatus: const ModuleStatusSummary(
+          objectDetection: ModuleExecutionStatus(
+            status: ModuleRunStatus.success,
+          ),
+          ocr: ModuleExecutionStatus(status: ModuleRunStatus.success),
+          depthEstimation: ModuleExecutionStatus(
+            status: ModuleRunStatus.success,
+          ),
+          contextFusion: ModuleExecutionStatus(status: ModuleRunStatus.success),
+          vlm: ModuleExecutionStatus(status: ModuleRunStatus.success),
+        ),
+        timingsMs: const TimingsMetadata(
+          objectDetectionMs: 10,
+          ocrMs: 10,
+          depthEstimationMs: 10,
+          objectDepthAssociationMs: 1,
+          contextFusionMs: 1,
+          vlmMs: 20,
+          totalAnalysisMs: 52,
+        ),
+      ),
+    );
+    await flush();
+
+    expect(
+      speechGateway.calls.sublist(callsBeforeRestartStart),
+      contains('speak: Scene update 1.'),
+    );
+  });
 }
