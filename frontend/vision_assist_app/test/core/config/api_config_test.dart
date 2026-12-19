@@ -47,5 +47,79 @@ void main() {
         'http://192.168.1.50:8000/analyze',
       );
     });
+
+    test(
+      'validates custom backend URLs and enforces HTTPS when disallowed',
+      () {
+        expect(ApiConfig.validateCustomBaseUrl(null, allowHttp: true), isNull);
+        expect(ApiConfig.validateCustomBaseUrl('  ', allowHttp: true), isNull);
+        expect(
+          ApiConfig.validateCustomBaseUrl('ftp://host:8000', allowHttp: true),
+          isNull,
+        );
+        expect(
+          ApiConfig.validateCustomBaseUrl('http://', allowHttp: true),
+          isNull,
+        );
+        expect(
+          ApiConfig.validateCustomBaseUrl(
+            'http://192.168.1.50:8000///',
+            allowHttp: true,
+          ),
+          'http://192.168.1.50:8000',
+        );
+        expect(
+          ApiConfig.validateCustomBaseUrl(
+            'http://192.168.1.50:8000',
+            allowHttp: false,
+          ),
+          isNull,
+        );
+        expect(
+          ApiConfig.validateCustomBaseUrl(
+            'https://vision.example.com/',
+            allowHttp: false,
+          ),
+          'https://vision.example.com',
+        );
+      },
+    );
+
+    test(
+      'validates custom backend URLs and enforces HTTPS when disallowed',
+      () {
+        expect(ApiConfig.validateCustomBaseUrl(null, allowHttp: true), isNull);
+        expect(ApiConfig.validateCustomBaseUrl('  ', allowHttp: true), isNull);
+        expect(
+          ApiConfig.validateCustomBaseUrl('ftp://host:8000', allowHttp: true),
+          isNull,
+        );
+        expect(
+          ApiConfig.validateCustomBaseUrl('http://', allowHttp: true),
+          isNull,
+        );
+        expect(
+          ApiConfig.validateCustomBaseUrl(
+            'http://192.168.1.50:8000///',
+            allowHttp: true,
+          ),
+          'http://192.168.1.50:8000',
+        );
+        expect(
+          ApiConfig.validateCustomBaseUrl(
+            'http://192.168.1.50:8000',
+            allowHttp: false,
+          ),
+          isNull,
+        );
+        expect(
+          ApiConfig.validateCustomBaseUrl(
+            'https://vision.example.com/',
+            allowHttp: false,
+          ),
+          'https://vision.example.com',
+        );
+      },
+    );
   });
 }

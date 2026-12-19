@@ -3,11 +3,14 @@ import 'dart:developer' as developer;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../settings/providers/settings_providers.dart';
 import '../data/speech_gateway.dart';
 
-/// Provides speech synthesis settings for voice selection and pacing.
+/// Provides reactive speech synthesis settings derived from persisted preferences.
 final speechSettingsProvider = Provider<SpeechSettings>((ref) {
-  return const SpeechSettings();
+  return ref.watch(
+    appSettingsProvider.select((settings) => settings.toSpeechSettings()),
+  );
 });
 
 /// Provides text-to-speech output.
@@ -62,7 +65,7 @@ class SpeechController extends Notifier<SpeechState> {
 
   @override
   SpeechState build() {
-    final gateway = ref.read(speechGatewayProvider);
+    final gateway = ref.watch(speechGatewayProvider);
     _gateway = gateway;
     ref.onDispose(() {
       if (_request > 0) {

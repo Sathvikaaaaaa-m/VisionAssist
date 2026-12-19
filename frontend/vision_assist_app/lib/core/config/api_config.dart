@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart';
+
 /// Centralized network and upload constraint configuration for VisionAssist.
 class ApiConfig {
   const ApiConfig({
@@ -84,7 +86,76 @@ class ApiConfig {
     return Uri.parse('$normalizedBaseUrl$normalizedPath');
   }
 
+  /// Validates an optional user-configured backend base URL.
+  ///
+  /// Returns the normalized URL (without trailing slashes) when valid, or `null`
+  /// when [rawUrl] is blank, malformed, lacks a host, uses an unsupported scheme,
+  /// or uses cleartext `http://` while [allowHttp] is `false` (defaulting to
+  /// `!kReleaseMode` per release HTTPS requirements).
+  static String? validateCustomBaseUrl(
+    String? rawUrl, {
+    bool allowHttp = !kReleaseMode,
+  }) {
+    final trimmed = rawUrl?.trim();
+    if (trimmed == null || trimmed.isEmpty) {
+      return null;
+    }
+    final uri = Uri.tryParse(trimmed);
+    if (uri == null ||
+        !uri.hasScheme ||
+        !uri.hasAuthority ||
+        uri.host.isEmpty) {
+      return null;
+    }
+    final scheme = uri.scheme.toLowerCase();
+    if (scheme != 'https' && !(allowHttp && scheme == 'http')) {
+      return null;
+    }
+    if (uri.userInfo.isNotEmpty || uri.hasQuery || uri.hasFragment) {
+      return null;
+    }
+    var normalized = trimmed;
+    while (normalized.endsWith('/')) {
+      normalized = normalized.substring(0, normalized.length - 1);
+    }
+    return normalized;
+  }
+
   Uri get healthUri => endpointUri(healthEndpoint);
 
   Uri get analyzeUri => endpointUri(analyzeEndpoint);
+
+  @override
+  bool operator ==(Object other) {
+    return identical(this, other) ||
+        other is ApiConfig &&
+            other.baseUrl == baseUrl &&
+            other.healthEndpoint == healthEndpoint &&
+            other.analyzeEndpoint == analyzeEndpoint &&
+            other.analyzeFileField == analyzeFileField &&
+            other.maxUploadSizeBytes == maxUploadSizeBytes &&
+            other.maxImageWidth == maxImageWidth &&
+            other.maxImageHeight == maxImageHeight &&
+            other.maxImagePixels == maxImagePixels &&
+            setEquals(other.allowedMimeTypes, allowedMimeTypes) &&
+            other.connectTimeout == connectTimeout &&
+            other.sendTimeout == sendTimeout &&
+            other.receiveTimeout == receiveTimeout;
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    baseUrl,
+    healthEndpoint,
+    analyzeEndpoint,
+    analyzeFileField,
+    maxUploadSizeBytes,
+    maxImageWidth,
+    maxImageHeight,
+    maxImagePixels,
+    Object.hashAllUnordered(allowedMimeTypes),
+    connectTimeout,
+    sendTimeout,
+    receiveTimeout,
+  );
 }

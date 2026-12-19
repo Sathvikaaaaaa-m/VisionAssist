@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:developer' as developer;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 
@@ -18,6 +19,7 @@ class SpeechException implements Exception {
 class SpeechSettings {
   const SpeechSettings({
     this.preferredLocales = defaultPreferredLocales,
+    this.preferredVoiceName,
     this.speechRate = defaultSpeechRate,
     this.pitch = defaultPitch,
     this.volume = defaultVolume,
@@ -36,17 +38,42 @@ class SpeechSettings {
   static const double defaultVolume = 1.0;
 
   final List<String> preferredLocales;
+  final String? preferredVoiceName;
   final double speechRate;
   final double pitch;
   final double volume;
   final bool requestAudioFocus;
+
+  @override
+  bool operator ==(Object other) {
+    return identical(this, other) ||
+        other is SpeechSettings &&
+            listEquals(other.preferredLocales, preferredLocales) &&
+            other.preferredVoiceName == preferredVoiceName &&
+            other.speechRate == speechRate &&
+            other.pitch == pitch &&
+            other.volume == volume &&
+            other.requestAudioFocus == requestAudioFocus;
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    Object.hashAll(preferredLocales),
+    preferredVoiceName,
+    speechRate,
+    pitch,
+    volume,
+    requestAudioFocus,
+  );
 }
 
 /// Selects the highest-quality installed offline English voice matching
-/// [preferredLocales] in priority order.
+/// [preferredVoiceName] (when installed) or [preferredLocales] in priority
+/// order.
 Map<String, String>? selectPreferredEnglishVoice(
   Iterable<Object?> rawVoices, {
   List<String> preferredLocales = SpeechSettings.defaultPreferredLocales,
+  String? preferredVoiceName,
 }) {
   final localePriority = <String, int>{
     for (var i = 0; i < preferredLocales.length; i++)
@@ -81,6 +108,14 @@ Map<String, String>? selectPreferredEnglishVoice(
     final normalized = _normalizeLocale(locale);
     if (normalized != 'en' && !normalized.startsWith('en-')) {
       continue;
+    }
+
+    final normalizedRequestedVoice = preferredVoiceName?.trim();
+    if (normalizedRequestedVoice != null &&
+        normalizedRequestedVoice.isNotEmpty) {
+      if (name == normalizedRequestedVoice) {
+        return <String, String>{'name': name, 'locale': locale};
+      }
     }
 
     final candidate = _RankedVoice(
@@ -317,6 +352,7 @@ class FlutterTtsSpeechGateway implements SpeechGateway {
     final preferredVoice = selectPreferredEnglishVoice(
       rawVoices,
       preferredLocales: _settings.preferredLocales,
+      preferredVoiceName: _settings.preferredVoiceName,
     );
     if (preferredVoice == null) {
       developer.log(
