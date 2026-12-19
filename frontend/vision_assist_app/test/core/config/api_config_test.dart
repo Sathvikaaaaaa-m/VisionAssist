@@ -38,7 +38,10 @@ void main() {
     );
 
     test('supports custom LAN base URL and normalizes trailing slashes', () {
-      const lanConfig = ApiConfig(baseUrl: 'http://192.168.1.50:8000///');
+      final lanConfig = ApiConfig.fromEnvironment(
+        baseUrl: 'http://192.168.1.50:8000///',
+        requireHttps: false,
+      );
 
       expect(lanConfig.normalizedBaseUrl, 'http://192.168.1.50:8000');
       expect(lanConfig.healthUri.toString(), 'http://192.168.1.50:8000/health');
@@ -47,5 +50,40 @@ void main() {
         'http://192.168.1.50:8000/analyze',
       );
     });
+    test('empty debug URL uses emulator default', () {
+      final config = ApiConfig.fromEnvironment(
+        baseUrl: '',
+        requireHttps: false,
+      );
+
+      expect(config.baseUrl, ApiConfig.defaultEmulatorBaseUrl);
+    });
+
+    for (final url in ['', '   ', 'http://10.0.2.2:8000']) {
+      test('release rejects invalid URL: "$url"', () {
+        expect(
+          () => ApiConfig.fromEnvironment(baseUrl: url, requireHttps: true),
+          throwsArgumentError,
+        );
+      });
+    }
+
+    test('release accepts HTTPS URL', () {
+      final config = ApiConfig.fromEnvironment(
+        baseUrl: 'https://example.com',
+        requireHttps: true,
+      );
+
+      expect(config.baseUrl, 'https://example.com');
+    });
+
+    for (final url in ['ftp://example.com', 'https://', 'invalid']) {
+      test('rejects unsupported or malformed URL: $url', () {
+        expect(
+          () => ApiConfig.fromEnvironment(baseUrl: url),
+          throwsArgumentError,
+        );
+      });
+    }
   });
 }
