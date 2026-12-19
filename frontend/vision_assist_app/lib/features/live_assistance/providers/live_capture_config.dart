@@ -8,12 +8,27 @@ final liveCaptureConfigProvider = Provider<LiveCaptureConfig>((ref) {
   return LiveCaptureConfig.fromEnvironment();
 });
 
-/// Configuration controlling periodic sampled-frame capture intervals and resolution.
+/// Audio-focus policy for unsolicited M4 spoken scene updates.
+enum LiveSpeechAudioFocusPolicy {
+  /// Requests transient audio focus unless TalkBack / accessible navigation
+  /// is active, avoiding audio-focus ducking collisions with screen readers.
+  auto,
+
+  /// Always requests transient audio focus during live scene updates.
+  always,
+
+  /// Never requests audio focus during live scene updates.
+  never,
+}
+
+/// Configuration controlling periodic sampled-frame capture intervals,
+/// resolution, and live spoken audio-focus behavior.
 class LiveCaptureConfig {
   const LiveCaptureConfig({
     this.captureInterval = defaultCaptureInterval,
     this.captureInitialFrameImmediately = true,
     this.cameraQuality = defaultCameraQuality,
+    this.speechAudioFocusPolicy = defaultSpeechAudioFocusPolicy,
   });
 
   /// Creates a [LiveCaptureConfig] honoring `--dart-define` overrides:
@@ -21,10 +36,12 @@ class LiveCaptureConfig {
   /// - `LIVE_CAPTURE_INTERVAL_SECONDS` (integer seconds, clamped cleanly to
   ///   `>= minCaptureIntervalSeconds` when positive)
   /// - `LIVE_CAMERA_QUALITY` (`high`, `liveBalanced`, or `low`)
+  /// - `LIVE_SPEECH_AUDIO_FOCUS` (`auto`, `always`, or `never`)
   factory LiveCaptureConfig.fromEnvironment() {
     return LiveCaptureConfig(
       captureInterval: resolveIntervalSeconds(_envCaptureIntervalSeconds),
       cameraQuality: resolveCameraQuality(_envCameraQuality),
+      speechAudioFocusPolicy: resolveSpeechAudioFocus(_envLiveSpeechAudioFocus),
     );
   }
 
@@ -39,11 +56,18 @@ class LiveCaptureConfig {
   /// Default balanced capture preset (~480p) for periodic live frames.
   static const CameraQuality defaultCameraQuality = CameraQuality.liveBalanced;
 
+  /// Default TalkBack-aware audio-focus policy for unsolicited M4 speech.
+  static const LiveSpeechAudioFocusPolicy defaultSpeechAudioFocusPolicy =
+      LiveSpeechAudioFocusPolicy.auto;
+
   static const String _envCaptureIntervalSeconds = String.fromEnvironment(
     'LIVE_CAPTURE_INTERVAL_SECONDS',
   );
   static const String _envCameraQuality = String.fromEnvironment(
     'LIVE_CAMERA_QUALITY',
+  );
+  static const String _envLiveSpeechAudioFocus = String.fromEnvironment(
+    'LIVE_SPEECH_AUDIO_FOCUS',
   );
 
   /// Delay between periodic frame-sampling attempts.
@@ -54,6 +78,9 @@ class LiveCaptureConfig {
 
   /// Resolution profile requested when initializing the live camera session.
   final CameraQuality cameraQuality;
+
+  /// Audio-focus policy applied to automatic live speech output.
+  final LiveSpeechAudioFocusPolicy speechAudioFocusPolicy;
 
   /// Parses an optional seconds override, returning [defaultCaptureInterval]
   /// when empty or invalid and enforcing at least [minCaptureIntervalSeconds].
@@ -82,6 +109,27 @@ class LiveCaptureConfig {
       'medium' => CameraQuality.liveBalanced,
       'low' => CameraQuality.low,
       _ => defaultCameraQuality,
+    };
+  }
+
+  /// Parses an optional live audio-focus policy override, falling back to
+  /// [defaultSpeechAudioFocusPolicy].
+  static LiveSpeechAudioFocusPolicy resolveSpeechAudioFocus(String rawPolicy) {
+    return switch (rawPolicy.trim().toLowerCase()) {
+      'always' || 'true' => LiveSpeechAudioFocusPolicy.always,
+      'never' || 'false' => LiveSpeechAudioFocusPolicy.never,
+      'auto' => LiveSpeechAudioFocusPolicy.auto,
+      _ => defaultSpeechAudioFocusPolicy,
+    };
+  }
+
+  /// Resolves whether unsolicited M4 speech should request Android transient
+  /// audio focus given the current [accessibleNavigation] state.
+  bool resolveLiveSpeechAudioFocus({required bool accessibleNavigation}) {
+    return switch (speechAudioFocusPolicy) {
+      LiveSpeechAudioFocusPolicy.always => true,
+      LiveSpeechAudioFocusPolicy.never => false,
+      LiveSpeechAudioFocusPolicy.auto => !accessibleNavigation,
     };
   }
 

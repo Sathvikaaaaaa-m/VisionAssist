@@ -58,3 +58,20 @@ Measured sequentially against the running Docker backend over localhost HTTP (wi
 - **VLM output variability:** Small CPU VLMs such as `moondream:latest` can still occasionally produce sparse or coordinate-shaped replies on clean text signs (observed `'EXIT ROOM 204': [0.32, 0.23, 1.0, 0.43]` on `sign_640x480.png`).
 - **Battery, thermal, and mobile constraints:** Keeping the camera preview active while capturing JPEG frames and uploading over Wi-Fi/LAN increases device battery drain and thermal throttling over multi-minute sessions; lower resolution (`liveBalanced`) and `15 s`+ intervals mitigate this but do not eliminate it.
 - **Safety disclaimer:** VisionAssist Live Assistance provides **periodic sampled-frame environmental awareness only**. Relative depth values compare regions within one frame and do **not** measure metric distance in meters or feet. Do **not** rely on VisionAssist for obstacle avoidance, drop-off detection, traffic crossing, or certified mobility/navigation.
+
+## 5. Physical-Device & TalkBack Verification (`RISK-003` / Issue #88)
+
+Two hardware-dependent behaviors cannot be conclusively verified in a headless Windows/unit-test environment and remain **pending physical Android verification**:
+
+1. **CameraX `takePicture()` preview smoothness:**
+   - Static plugin inspection (`camera_android_camerax-0.7.6+4` `android_camera_camerax.dart` / `ImageCaptureProxyApi.java`) confirms `takePicture()` keeps `Preview` bound rather than pausing preview, and M4 requests `CameraQuality.liveBalanced` (`ResolutionPreset.medium`, ~480p, `enableAudio: false`) every `15 s`.
+   - Still, on some `LEGACY` / `LIMITED` Android Camera2 HAL implementations, `ImageCapture.takePicture()` may briefly stall preview frames or trigger 3A re-convergence.
+   - `PeriodicFrameController.captureNow()` records `PeriodicFrameState.lastCaptureDurationMs` and logs `visionassist.live_camera` capture timings to measure still-capture overhead on real hardware.
+   - If physical-device testing observes visible preview stutters or long capture pauses, escalate to evaluating `startImageStream()` + isolate JPEG encoding.
+2. **TalkBack audio-focus interaction (`flutter_tts-4.2.5`):**
+   - Static plugin inspection (`FlutterTtsPlugin.kt`) confirms `speak(text, focus: true)` requests `AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK` on `STREAM_MUSIC` and only abandons audio focus on `onDone`, `onStop`, and deprecated `onError(String)` (not `onError(String, Int)` on modern Android).
+   - As preventive mitigation, `LiveCaptureConfig` exposes `--dart-define=LIVE_SPEECH_AUDIO_FOCUS=auto|always|never` (default `auto`): `LiveSpeechController` checks `accessibleNavigationProvider` (`PlatformDispatcher.instance.accessibilityFeatures.accessibleNavigation`) and passes `requestAudioFocus: false` for unsolicited live updates while TalkBack is active, while keeping `requestAudioFocus: true` for standard non-TalkBack sessions and manual M3 `Play Description` playback.
+3. **5-Minute Physical Android + TalkBack Verification Checklist:**
+   - Run Live Assistance for at least 5 minutes on a physical Android device with TalkBack enabled against a warm backend.
+   - Observe `visionassist.live_camera` capture durations (`lastCaptureDurationMs`) and inspect the live preview for visible frame stalls during periodic captures.
+   - Swipe/navigate between Live Assistance controls with TalkBack while automatic scene updates play; verify TalkBack navigation speech is not repeatedly cut off or ducked, and compare `LIVE_SPEECH_AUDIO_FOCUS=auto` vs `always` if needed.

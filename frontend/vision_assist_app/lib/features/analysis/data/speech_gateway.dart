@@ -150,6 +150,9 @@ class _RankedVoice implements Comparable<_RankedVoice> {
 abstract interface class SpeechGateway {
   /// Starts reading [text] and invokes lifecycle handlers as playback runs.
   ///
+  /// When [requestAudioFocus] is omitted, implementations fall back to their
+  /// configured default audio-focus behavior.
+  ///
   /// Throws a [SpeechException] when speech cannot be queued.
   Future<void> speak(
     String text, {
@@ -157,6 +160,7 @@ abstract interface class SpeechGateway {
     required void Function() onComplete,
     void Function()? onCancel,
     required void Function() onError,
+    bool? requestAudioFocus,
   });
 
   Future<void> pause();
@@ -195,6 +199,7 @@ class FlutterTtsSpeechGateway implements SpeechGateway {
     required void Function() onComplete,
     void Function()? onCancel,
     required void Function() onError,
+    bool? requestAudioFocus,
   }) async {
     _tts.setStartHandler(() {
       developer.log('TTS utterance started.', name: _logName);
@@ -222,14 +227,16 @@ class FlutterTtsSpeechGateway implements SpeechGateway {
         await _configureEngine();
         _isConfigured = true;
       }
+      final shouldRequestFocus =
+          requestAudioFocus ?? _settings.requestAudioFocus;
       developer.log(
         'Queueing TTS utterance (chars=${text.length}, '
         'locale=${_activeLocale ?? 'unset'}, '
         'voice=${_activeVoiceName ?? 'default'}, '
-        'focus=${_settings.requestAudioFocus}).',
+        'focus=$shouldRequestFocus).',
         name: _logName,
       );
-      if (await _tts.speak(text, focus: _settings.requestAudioFocus) != 1) {
+      if (await _tts.speak(text, focus: shouldRequestFocus) != 1) {
         throw _unavailable;
       }
     });

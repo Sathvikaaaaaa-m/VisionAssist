@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -7,7 +8,18 @@ import '../../analysis/providers/speech_controller.dart';
 import '../../analysis/scene_summary.dart';
 import 'live_analysis_controller.dart';
 import 'live_analysis_state.dart';
+import 'live_capture_config.dart';
 import 'live_speech_state.dart';
+
+/// Reports whether platform accessible navigation (such as Android TalkBack
+/// touch exploration) is currently active.
+final accessibleNavigationProvider = Provider<bool>((ref) {
+  return ui
+      .PlatformDispatcher
+      .instance
+      .accessibilityFeatures
+      .accessibleNavigation;
+});
 
 /// Coordinates continuous spoken scene descriptions during live assistance.
 final liveSpeechProvider =
@@ -293,10 +305,20 @@ class LiveSpeechController extends Notifier<LiveSpeechState> {
       clearError: true,
     );
 
+    final config = ref.read(liveCaptureConfigProvider);
+    final accessibleNavigation = ref.read(accessibleNavigationProvider);
+    final requestAudioFocus = config.resolveLiveSpeechAudioFocus(
+      accessibleNavigation: accessibleNavigation,
+    );
+
     unawaited(
       ref
           .read(speechProvider.notifier)
-          .play(update.text, target: SpeechTarget.description),
+          .play(
+            update.text,
+            target: SpeechTarget.description,
+            requestAudioFocus: requestAudioFocus,
+          ),
     );
   }
 

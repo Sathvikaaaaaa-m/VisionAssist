@@ -1,6 +1,17 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_tts/flutter_tts.dart';
 import 'package:vision_assist_app/features/analysis/data/speech_gateway.dart';
+
+class _RecordingFlutterTts extends FlutterTts {
+  final List<({String text, bool focus})> recordedSpeaks = [];
+
+  @override
+  Future<dynamic> speak(String text, {bool focus = false}) async {
+    recordedSpeaks.add((text: text, focus: focus));
+    return 1;
+  }
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -212,5 +223,41 @@ void main() {
         throwsA(isA<SpeechException>()),
       );
     });
+
+    test(
+      'honors explicit requestAudioFocus override over SpeechSettings default',
+      () async {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, (call) async {
+              methodCalls.add(call);
+              return switch (call.method) {
+                'isLanguageAvailable' => true,
+                'isLanguageInstalled' => true,
+                'setLanguage' => 1,
+                'getVoices' => <Map<String, String>>[],
+                'setSpeechRate' => 1,
+                'setPitch' => 1,
+                'setVolume' => 1,
+                'speak' => 1,
+                _ => 1,
+              };
+            });
+
+        final recordingTts = _RecordingFlutterTts();
+        final gateway = FlutterTtsSpeechGateway(tts: recordingTts);
+        await gateway.speak(
+          'Live update',
+          requestAudioFocus: false,
+          onComplete: () {},
+          onError: () {},
+        );
+        await gateway.speak('Manual replay', onComplete: () {}, onError: () {});
+
+        expect(recordingTts.recordedSpeaks, [
+          (text: 'Live update', focus: false),
+          (text: 'Manual replay', focus: true),
+        ]);
+      },
+    );
   });
 }

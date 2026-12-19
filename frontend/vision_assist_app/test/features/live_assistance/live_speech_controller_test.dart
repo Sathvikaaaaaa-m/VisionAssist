@@ -492,5 +492,82 @@ void main() {
         expect(speechGateway.calls.last, 'speak: A tree is visible.');
       },
     );
+
+    test('skips transient audio focus when TalkBack accessible navigation is active', () async {
+      final talkBackContainer = ProviderContainer(
+        overrides: [
+          cameraGatewayProvider.overrideWithValue(camera),
+          imageFileServiceProvider.overrideWithValue(files),
+          analysisRepositoryProvider.overrideWithValue(repository),
+          speechGatewayProvider.overrideWithValue(speechGateway),
+          accessibleNavigationProvider.overrideWithValue(true),
+          liveCaptureConfigProvider.overrideWithValue(
+            const LiveCaptureConfig(captureInterval: Duration(seconds: 8)),
+          ),
+          periodicTimerFactoryProvider.overrideWithValue((_, callback) {
+            final timer = _FakeTimer(callback);
+            timers.add(timer);
+            return timer;
+          }),
+        ],
+      );
+      addTearDown(talkBackContainer.dispose);
+      talkBackContainer.listen(liveCameraProvider, (_, _) {});
+      talkBackContainer.listen(periodicFrameProvider, (_, _) {});
+      talkBackContainer.listen(liveAnalysisProvider, (_, _) {});
+      talkBackContainer.listen(speechProvider, (_, _) {});
+      talkBackContainer.listen(liveSpeechProvider, (_, _) {});
+
+      repository.queuedResponses.add(
+        _buildResponse(sceneDescription: 'A crosswalk is ahead.'),
+      );
+
+      await talkBackContainer.read(liveCameraProvider.notifier).start();
+      await talkBackContainer.read(liveAnalysisProvider.notifier).start();
+      await flush();
+
+      expect(speechGateway.calls, ['stop', 'speak: A crosswalk is ahead.']);
+      expect(speechGateway.focusCalls, [false]);
+    });
+
+    test(
+      'requests transient audio focus in auto mode when TalkBack is off',
+      () async {
+        final standardContainer = ProviderContainer(
+          overrides: [
+            cameraGatewayProvider.overrideWithValue(camera),
+            imageFileServiceProvider.overrideWithValue(files),
+            analysisRepositoryProvider.overrideWithValue(repository),
+            speechGatewayProvider.overrideWithValue(speechGateway),
+            accessibleNavigationProvider.overrideWithValue(false),
+            liveCaptureConfigProvider.overrideWithValue(
+              const LiveCaptureConfig(captureInterval: Duration(seconds: 8)),
+            ),
+            periodicTimerFactoryProvider.overrideWithValue((_, callback) {
+              final timer = _FakeTimer(callback);
+              timers.add(timer);
+              return timer;
+            }),
+          ],
+        );
+        addTearDown(standardContainer.dispose);
+        standardContainer.listen(liveCameraProvider, (_, _) {});
+        standardContainer.listen(periodicFrameProvider, (_, _) {});
+        standardContainer.listen(liveAnalysisProvider, (_, _) {});
+        standardContainer.listen(speechProvider, (_, _) {});
+        standardContainer.listen(liveSpeechProvider, (_, _) {});
+
+        repository.queuedResponses.add(
+          _buildResponse(sceneDescription: 'A doorway is open.'),
+        );
+
+        await standardContainer.read(liveCameraProvider.notifier).start();
+        await standardContainer.read(liveAnalysisProvider.notifier).start();
+        await flush();
+
+        expect(speechGateway.calls, ['stop', 'speak: A doorway is open.']);
+        expect(speechGateway.focusCalls, [true]);
+      },
+    );
   });
 }
