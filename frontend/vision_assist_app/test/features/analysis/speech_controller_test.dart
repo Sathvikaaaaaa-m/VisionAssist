@@ -96,4 +96,13 @@ void main() {
     container.dispose();
     expect(gateway.calls.last, 'stop');
   });
+
+  test('preserves requestAudioFocus override across play and resume', () async {
+    await controller.play('Hello', requestAudioFocus: false);
+    expect(gateway.focusCalls, [false]);
+
+    await controller.pause();
+    await controller.resume();
+    expect(gateway.focusCalls, [false, false]);
+  });
 }

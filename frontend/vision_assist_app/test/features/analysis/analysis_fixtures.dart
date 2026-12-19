@@ -49,6 +49,7 @@ AnalyzeResponse parse(Map<String, dynamic> json) =>
 
 class FakeSpeechGateway implements SpeechGateway {
   final List<String> calls = [];
+  final List<bool?> focusCalls = [];
   bool autoStart = true;
   Object? error;
   void Function()? start;
@@ -63,10 +64,12 @@ class FakeSpeechGateway implements SpeechGateway {
     required void Function() onComplete,
     void Function()? onCancel,
     required void Function() onError,
+    bool? requestAudioFocus,
   }) async {
     final speakError = error;
     if (speakError != null) throw speakError;
     calls.add('speak: $text');
+    focusCalls.add(requestAudioFocus);
     start = onStart;
     complete = onComplete;
     cancel = onCancel;

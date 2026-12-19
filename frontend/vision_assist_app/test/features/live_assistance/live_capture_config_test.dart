@@ -11,6 +11,7 @@ void main() {
       expect(config.captureInterval, const Duration(seconds: 15));
       expect(config.captureInitialFrameImmediately, isTrue);
       expect(config.cameraQuality, CameraQuality.liveBalanced);
+      expect(config.speechAudioFocusPolicy, LiveSpeechAudioFocusPolicy.auto);
       expect(config.validatedInterval, const Duration(seconds: 15));
     });
 
@@ -76,6 +77,53 @@ void main() {
         captureInterval: Duration(seconds: -1),
       );
       expect(() => negativeConfig.validatedInterval, throwsArgumentError);
+    });
+
+    test('parses LIVE_SPEECH_AUDIO_FOCUS policy overrides safely', () {
+      expect(
+        LiveCaptureConfig.resolveSpeechAudioFocus(''),
+        LiveSpeechAudioFocusPolicy.auto,
+      );
+      expect(
+        LiveCaptureConfig.resolveSpeechAudioFocus('unknown'),
+        LiveSpeechAudioFocusPolicy.auto,
+      );
+      expect(
+        LiveCaptureConfig.resolveSpeechAudioFocus('always'),
+        LiveSpeechAudioFocusPolicy.always,
+      );
+      expect(
+        LiveCaptureConfig.resolveSpeechAudioFocus('NEVER'),
+        LiveSpeechAudioFocusPolicy.never,
+      );
+    });
+
+    test('resolves audio focus relative to TalkBack accessible navigation', () {
+      const autoConfig = LiveCaptureConfig();
+      expect(
+        autoConfig.resolveLiveSpeechAudioFocus(accessibleNavigation: false),
+        isTrue,
+      );
+      expect(
+        autoConfig.resolveLiveSpeechAudioFocus(accessibleNavigation: true),
+        isFalse,
+      );
+
+      const alwaysConfig = LiveCaptureConfig(
+        speechAudioFocusPolicy: LiveSpeechAudioFocusPolicy.always,
+      );
+      expect(
+        alwaysConfig.resolveLiveSpeechAudioFocus(accessibleNavigation: true),
+        isTrue,
+      );
+
+      const neverConfig = LiveCaptureConfig(
+        speechAudioFocusPolicy: LiveSpeechAudioFocusPolicy.never,
+      );
+      expect(
+        neverConfig.resolveLiveSpeechAudioFocus(accessibleNavigation: false),
+        isFalse,
+      );
     });
   });
 }

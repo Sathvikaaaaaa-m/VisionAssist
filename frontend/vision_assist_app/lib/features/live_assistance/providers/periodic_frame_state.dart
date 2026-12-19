@@ -24,6 +24,7 @@ class PeriodicFrameState {
     this.isCapturing = false,
     this.capturedCount = 0,
     this.discardedCount = 0,
+    this.lastCaptureDurationMs,
     this.lastErrorMessage,
   });
 
@@ -42,6 +43,10 @@ class PeriodicFrameState {
   /// event superseded them.
   final int discardedCount;
 
+  /// Elapsed duration of the most recent completed `capture()` call, in
+  /// milliseconds, used to evaluate camera HAL capture latency on hardware.
+  final int? lastCaptureDurationMs;
+
   /// Non-fatal error message from the most recent failed capture attempt.
   final String? lastErrorMessage;
 
@@ -55,6 +60,7 @@ class PeriodicFrameState {
     bool? isCapturing,
     int? capturedCount,
     int? discardedCount,
+    int? lastCaptureDurationMs,
     String? lastErrorMessage,
     bool clearError = false,
   }) {
@@ -64,6 +70,8 @@ class PeriodicFrameState {
       isCapturing: isCapturing ?? this.isCapturing,
       capturedCount: capturedCount ?? this.capturedCount,
       discardedCount: discardedCount ?? this.discardedCount,
+      lastCaptureDurationMs:
+          lastCaptureDurationMs ?? this.lastCaptureDurationMs,
       lastErrorMessage: clearError
           ? null
           : (lastErrorMessage ?? this.lastErrorMessage),

@@ -318,4 +318,24 @@ void main() {
       expect(files.deletedPaths, contains('/fake/frame_2.jpg'));
     },
   );
+
+  test(
+    'records elapsed capture duration milliseconds from injected clock',
+    () async {
+      await cameraController.start();
+      final session = camera.liveSessions.single;
+      final gate = Completer<String>();
+      session.captureGate = gate;
+
+      final startFuture = controller.start();
+      await Future<void>.delayed(Duration.zero);
+      expect(state().isCapturing, isTrue);
+
+      fakeNow = fakeNow.add(const Duration(milliseconds: 245));
+      gate.complete('/fake/timed_frame.jpg');
+      await startFuture;
+
+      expect(state().lastCaptureDurationMs, 245);
+    },
+  );
 }

@@ -55,6 +55,7 @@ class SpeechController extends Notifier<SpeechState> {
   late SpeechGateway _gateway;
   String _text = '';
   SpeechTarget _target = SpeechTarget.description;
+  bool? _requestAudioFocus;
 
   /// Identifies the latest request, so events from older ones are ignored.
   int _request = 0;
@@ -75,10 +76,12 @@ class SpeechController extends Notifier<SpeechState> {
   Future<void> play(
     String text, {
     SpeechTarget target = SpeechTarget.description,
+    bool? requestAudioFocus,
   }) async {
     final request = ++_request;
     _text = text;
     _target = target;
+    _requestAudioFocus = requestAudioFocus;
     state = SpeechState(SpeechStatus.starting, target: target);
     // Clears any paused position, so speech starts from the beginning.
     await _silence(_gateway);
@@ -116,6 +119,7 @@ class SpeechController extends Notifier<SpeechState> {
     try {
       await _gateway.speak(
         _text,
+        requestAudioFocus: _requestAudioFocus,
         onStart: () {
           if (_isCurrent(request) && state.status == SpeechStatus.starting) {
             state = SpeechState(SpeechStatus.speaking, target: _target);

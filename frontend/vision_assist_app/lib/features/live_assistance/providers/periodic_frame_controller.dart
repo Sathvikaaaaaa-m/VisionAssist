@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:developer' as developer;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -195,13 +196,21 @@ class PeriodicFrameController extends Notifier<PeriodicFrameState> {
 
     String? capturedPath;
     ImageInput? prepared;
+    final captureStartedAt = now();
     try {
       final path = await session.capture();
+      final rawDurationMs = now().difference(captureStartedAt).inMilliseconds;
+      final captureDurationMs = rawDurationMs < 0 ? 0 : rawDurationMs;
       capturedPath = path;
       if (!_isActiveEpoch(epoch)) {
         await _deleteRawPath(files, path);
         return;
       }
+
+      developer.log(
+        'Live frame capture completed (${captureDurationMs}ms).',
+        name: 'visionassist.live_camera',
+      );
 
       prepared = await files.prepare(path, source: ImageSourceType.camera);
       if (!_isActiveEpoch(epoch)) {
@@ -224,6 +233,7 @@ class PeriodicFrameController extends Notifier<PeriodicFrameState> {
         isCapturing: false,
         capturedCount: state.capturedCount + 1,
         discardedCount: state.discardedCount + (superseded ? 1 : 0),
+        lastCaptureDurationMs: captureDurationMs,
         clearError: true,
       );
     } on CameraGatewayException catch (exc) {
