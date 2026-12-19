@@ -109,6 +109,37 @@ void main() {
 
       expect(selected, isNull);
     });
+
+    test('prefers requested installed offline voice when available and falls back safely', () {
+      const voices = <Map<String, String>>[
+        {
+          'name': 'en-in-high',
+          'locale': 'en-IN',
+          'quality': 'high',
+          'network_required': '0',
+          'features': '',
+        },
+        {
+          'name': 'en-gb-custom',
+          'locale': 'en-GB',
+          'quality': 'normal',
+          'network_required': '0',
+          'features': '',
+        },
+      ];
+
+      expect(
+        selectPreferredEnglishVoice(voices, preferredVoiceName: 'en-gb-custom'),
+        {'name': 'en-gb-custom', 'locale': 'en-GB'},
+      );
+      expect(
+        selectPreferredEnglishVoice(
+          voices,
+          preferredVoiceName: 'missing-voice',
+        ),
+        {'name': 'en-in-high', 'locale': 'en-IN'},
+      );
+    });
   });
 
   group('FlutterTtsSpeechGateway', () {
