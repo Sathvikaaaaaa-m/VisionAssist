@@ -140,6 +140,54 @@ void main() {
         {'name': 'en-in-high', 'locale': 'en-IN'},
       );
     });
+
+    test(
+      'lists deduplicated installed offline English voices in priority order',
+      () {
+        final voices = listAvailableOfflineEnglishVoices(<Map<String, String>>[
+          {
+            'name': 'fr-fr',
+            'locale': 'fr-FR',
+            'quality': 'very high',
+            'network_required': '0',
+            'features': '',
+          },
+          {
+            'name': 'en-us-high',
+            'locale': 'en-US',
+            'quality': 'high',
+            'network_required': '0',
+            'features': '',
+          },
+          {
+            'name': 'en-in-high',
+            'locale': 'en-IN',
+            'quality': 'high',
+            'network_required': '0',
+            'features': '',
+          },
+          {
+            'name': 'en-in-high',
+            'locale': 'en-IN',
+            'quality': 'high',
+            'network_required': '0',
+            'features': '',
+          },
+          {
+            'name': 'en-in-network',
+            'locale': 'en-IN',
+            'quality': 'very high',
+            'network_required': '1',
+            'features': '',
+          },
+        ]);
+
+        expect(voices, const [
+          AvailableSpeechVoice(name: 'en-in-high', locale: 'en-IN'),
+          AvailableSpeechVoice(name: 'en-us-high', locale: 'en-US'),
+        ]);
+      },
+    );
   });
 
   group('FlutterTtsSpeechGateway', () {

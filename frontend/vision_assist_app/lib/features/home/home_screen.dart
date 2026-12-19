@@ -53,7 +53,9 @@ class HomeScreen extends StatelessWidget {
       title: 'VisionAssist',
       actions: [
         Semantics(
+          container: true,
           button: true,
+          enabled: true,
           label: 'Settings',
           hint: 'Opens application and speech settings',
           onTap: () => _handleRouteAction(context, AppRoutes.settings),

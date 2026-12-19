@@ -147,6 +147,7 @@ void main() {
 
         final semantics = tester.getSemantics(find.text('Recognized Text'));
         expect(semantics.flagsCollection.isHeader, isTrue);
+        expect(semantics.label, 'Recognized Text');
         expect(find.text('EXIT'), findsOneWidget);
       } finally {
         semanticsHandle.dispose();

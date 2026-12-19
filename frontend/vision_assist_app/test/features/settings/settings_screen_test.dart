@@ -1,0 +1,349 @@
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:vision_assist_app/core/constants/app_spacing.dart';
+import 'package:vision_assist_app/core/theme/app_theme.dart';
+import 'package:vision_assist_app/features/analysis/data/speech_gateway.dart';
+import 'package:vision_assist_app/features/analysis/providers/speech_controller.dart';
+import 'package:vision_assist_app/features/image_acquisition/data/camera_gateway.dart';
+import 'package:vision_assist_app/features/live_assistance/providers/live_capture_config.dart';
+import 'package:vision_assist_app/features/settings/providers/settings_providers.dart';
+import 'package:vision_assist_app/features/settings/settings_screen.dart';
+
+import '../analysis/analysis_fixtures.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  late FakeSpeechGateway speechGateway;
+  late SharedPreferences prefs;
+
+  setUp(() async {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    prefs = await SharedPreferences.getInstance();
+    speechGateway = FakeSpeechGateway();
+  });
+
+  Future<ProviderContainer> pumpSettings(
+    WidgetTester tester, {
+    VoidCallback? onOpenOnboarding,
+    double textScale = 1.0,
+    ThemeData? theme,
+    List<AvailableSpeechVoice> voices = const [
+      AvailableSpeechVoice(name: 'en-in-high', locale: 'en-IN'),
+      AvailableSpeechVoice(name: 'en-us-high', locale: 'en-US'),
+    ],
+  }) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          sharedPreferencesProvider.overrideWithValue(prefs),
+          speechGatewayProvider.overrideWithValue(speechGateway),
+          availableSpeechVoicesProvider.overrideWith((ref) async => voices),
+        ],
+        child: MaterialApp(
+          theme: theme ?? AppTheme.lightTheme,
+          home: SettingsScreen(onOpenOnboarding: onOpenOnboarding),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: TextScaler.linear(textScale)),
+            child: child!,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    return ProviderScope.containerOf(
+      tester.element(find.byType(SettingsScreen)),
+    );
+  }
+
+  Future<void> scrollAndTap(WidgetTester tester, Finder finder) async {
+    await tester.ensureVisible(finder);
+    await tester.pumpAndSettle();
+    await tester.tap(finder);
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('renders all settings sections and updates preferences cleanly', (
+    WidgetTester tester,
+  ) async {
+    final container = await pumpSettings(tester);
+
+    expect(find.text('Appearance'), findsOneWidget);
+    expect(find.text('Voice & Speech'), findsOneWidget);
+    expect(find.text('Live Assistance'), findsOneWidget);
+    expect(find.text('Backend Connection'), findsNothing);
+    expect(find.text('About & Reset'), findsOneWidget);
+    expect(find.text(SettingsScreen.appVersionLabel), findsOneWidget);
+
+    // Theme switch persists cleanly.
+    await scrollAndTap(tester, find.text('Dark'));
+    expect(container.read(themeModeProvider), ThemeMode.dark);
+
+    // Locale and installed voice selection.
+    await scrollAndTap(tester, find.text('Speech language'));
+    await tester.tap(find.text('English (United States) — en-US'));
+    await tester.pumpAndSettle();
+    expect(
+      container.read(speechSettingsProvider).preferredLocales.first,
+      'en-US',
+    );
+
+    await scrollAndTap(tester, find.text('Voice'));
+    await tester.tap(find.text('en-us-high'));
+    await tester.pumpAndSettle();
+    expect(
+      container.read(speechSettingsProvider).preferredVoiceName,
+      'en-us-high',
+    );
+
+    // Live Assistance interval, quality, and TalkBack audio focus.
+    await scrollAndTap(tester, find.text('Capture interval'));
+    await tester.tap(find.text('30 seconds'));
+    await tester.pumpAndSettle();
+    expect(
+      container.read(liveCaptureConfigProvider).captureInterval,
+      const Duration(seconds: 30),
+    );
+
+    await scrollAndTap(tester, find.text('Capture quality'));
+    await tester.tap(find.text('High'));
+    await tester.pumpAndSettle();
+    expect(
+      container.read(liveCaptureConfigProvider).cameraQuality,
+      CameraQuality.high,
+    );
+
+    await scrollAndTap(tester, find.text('TalkBack audio focus'));
+    await tester.tap(find.text('Never request audio focus'));
+    await tester.pumpAndSettle();
+    expect(
+      container.read(liveCaptureConfigProvider).speechAudioFocusPolicy,
+      LiveSpeechAudioFocusPolicy.never,
+    );
+  });
+
+  testWidgets('Test Voice plays sample and surfaces TTS errors safely', (
+    WidgetTester tester,
+  ) async {
+    await pumpSettings(tester);
+
+    await scrollAndTap(tester, find.text('Test Voice'));
+    expect(
+      speechGateway.calls,
+      contains('speak: ${SettingsScreen.testSpeechSample}'),
+    );
+    expect(find.text('Stop Voice Test'), findsOneWidget);
+
+    speechGateway.complete!();
+    await tester.pumpAndSettle();
+    expect(find.text('Test Voice'), findsOneWidget);
+
+    // TTS failure renders ErrorStateView without crashing.
+    speechGateway.error = const SpeechException('No voice installed.');
+    await scrollAndTap(tester, find.text('Test Voice'));
+    expect(find.text('Speech test failed'), findsOneWidget);
+    expect(find.text('No voice installed.'), findsOneWidget);
+  });
+
+  testWidgets(
+    'Stop Voice Test stays clickable while starting and voice query does not clobber TTS callbacks',
+    (WidgetTester tester) async {
+      const channel = MethodChannel('flutter_tts');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            return switch (call.method) {
+              'getDefaultEngine' => 'com.google.android.tts',
+              'isLanguageAvailable' => true,
+              'isLanguageInstalled' => true,
+              'setLanguage' => 1,
+              'getVoices' => <Map<String, String>>[
+                {
+                  'name': 'en-in-high',
+                  'locale': 'en-IN',
+                  'quality': 'high',
+                  'network_required': '0',
+                  'features': '',
+                },
+              ],
+              'setVoice' => 1,
+              'setSpeechRate' => 1,
+              'setPitch' => 1,
+              'setVolume' => 1,
+              'speak' => 1,
+              'stop' => 1,
+              _ => 1,
+            };
+          });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, null);
+      });
+
+      Future<void> dispatchTtsEvent(String method) {
+        return TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .handlePlatformMessage(
+              channel.name,
+              channel.codec.encodeMethodCall(MethodCall(method, true)),
+              (_) {},
+            );
+      }
+
+      // Use real speechGatewayProvider + availableSpeechVoicesProvider together.
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+          child: MaterialApp(
+            theme: AppTheme.lightTheme,
+            home: const SettingsScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(find.text('Test Voice'));
+      await tester.pump();
+      await tester.tap(find.text('Test Voice'));
+      await tester.pump();
+
+      // Even while SpeechStatus.starting, an enabled Stop Voice Test button exists.
+      expect(find.text('Stop Voice Test'), findsOneWidget);
+
+      await dispatchTtsEvent('speak.onStart');
+      await tester.pump();
+      expect(find.text('Stop Voice Test'), findsOneWidget);
+
+      await dispatchTtsEvent('speak.onComplete');
+      await tester.pump();
+      expect(find.text('Stop Voice Test'), findsNothing);
+      expect(find.text('Test Voice'), findsOneWidget);
+
+      // Tapping Stop Voice Test while starting cancels cleanly back to Test Voice.
+      await tester.tap(find.text('Test Voice'));
+      await tester.pump();
+      expect(find.text('Stop Voice Test'), findsOneWidget);
+      await tester.tap(find.text('Stop Voice Test'));
+      await tester.pump();
+      expect(find.text('Stop Voice Test'), findsNothing);
+      expect(find.text('Test Voice'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'supports onboarding navigation, confirmation reset, and large text scaling',
+    (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(360, 640);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      var onboardingOpened = 0;
+      final container = await pumpSettings(
+        tester,
+        textScale: 2.5,
+        theme: AppTheme.darkTheme,
+        onOpenOnboarding: () => onboardingOpened++,
+      );
+      expect(tester.takeException(), isNull);
+
+      await container
+          .read(appSettingsProvider.notifier)
+          .setThemeMode(ThemeMode.light);
+      await tester.pumpAndSettle();
+
+      // Onboarding shortcut works cleanly.
+      await scrollAndTap(tester, find.text('View Onboarding Guide'));
+      expect(onboardingOpened, 1);
+
+      // Cancel reset preserves settings; Reset restores defaults.
+      await scrollAndTap(tester, find.text('Reset to Defaults'));
+      expect(find.text('Reset settings to defaults?'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(container.read(themeModeProvider), ThemeMode.light);
+
+      await scrollAndTap(tester, find.text('Reset to Defaults'));
+      await tester.tap(find.text('Reset'));
+      await tester.pumpAndSettle();
+      expect(container.read(themeModeProvider), ThemeMode.system);
+      expect(find.text('Settings reset to defaults.'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      // Primary and secondary buttons stay >= minTouchTargetSize.
+      final testVoiceSize = tester.getSize(
+        find.widgetWithText(FilledButton, 'Test Voice'),
+      );
+      expect(
+        testVoiceSize.height,
+        greaterThanOrEqualTo(AppSpacing.minTouchTargetSize),
+      );
+      final resetSize = tester.getSize(
+        find.widgetWithText(OutlinedButton, 'Reset to Defaults'),
+      );
+      expect(
+        resetSize.height,
+        greaterThanOrEqualTo(AppSpacing.minTouchTargetSize),
+      );
+    },
+  );
+
+  testWidgets(
+    'exposes single merged slider semantics nodes and avoids TalkBack audio focus conflict',
+    (WidgetTester tester) async {
+      final handle = tester.ensureSemantics();
+      try {
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              sharedPreferencesProvider.overrideWithValue(prefs),
+              speechGatewayProvider.overrideWithValue(speechGateway),
+              availableSpeechVoicesProvider.overrideWith(
+                (ref) async => const <AvailableSpeechVoice>[],
+              ),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.lightTheme,
+              home: const SettingsScreen(),
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(context)
+                    .copyWith(accessibleNavigation: true),
+                child: child!,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final voiceHeader = tester.getSemantics(find.text('Voice & Speech'));
+        expect(voiceHeader.flagsCollection.isHeader, isTrue);
+        expect(voiceHeader.label, 'Voice & Speech');
+
+        final rateSlider = tester
+            .getSemantics(find.bySemanticsLabel('Speech rate'))
+            .getSemanticsData();
+        expect(rateSlider.flagsCollection.isSlider, isTrue);
+        expect(rateSlider.value, '1.00x');
+
+        final pitchSlider = tester
+            .getSemantics(find.bySemanticsLabel('Speech pitch'))
+            .getSemanticsData();
+        expect(pitchSlider.flagsCollection.isSlider, isTrue);
+        expect(pitchSlider.value, '1.00');
+
+        final volumeSlider = tester
+            .getSemantics(find.bySemanticsLabel('Speech volume'))
+            .getSemanticsData();
+        expect(volumeSlider.flagsCollection.isSlider, isTrue);
+        expect(volumeSlider.value, '100%');
+
+        await scrollAndTap(tester, find.text('Test Voice'));
+        expect(speechGateway.focusCalls, [false]);
+      } finally {
+        handle.dispose();
+      }
+    },
+  );
+}
