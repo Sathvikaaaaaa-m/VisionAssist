@@ -7,7 +7,7 @@ abstract final class AppRoutes {
   /// Initial landing screen and primary action hub (`/`).
   static const String home = '/';
 
-  /// First-run welcome, accessibility guidance, and permission onboarding flow.
+  /// Reserved for future onboarding; not currently registered.
   static const String onboarding = '/onboarding';
 
   /// Camera preview and image capture workflow.
@@ -19,9 +19,9 @@ abstract final class AppRoutes {
   /// Device gallery image selection workflow.
   static const String gallery = '/gallery';
 
-  /// AI scene analysis progress, results, and spoken description screen.
+  /// Reserved for a standalone analysis route; not currently registered.
   static const String analysis = '/analysis';
 
-  /// Speech, accessibility, and application preferences screen.
+  /// Reserved for future settings; not currently registered.
   static const String settings = '/settings';
 }
