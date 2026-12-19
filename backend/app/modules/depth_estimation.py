@@ -389,12 +389,16 @@ class DepthEstimator:
             elif depth_tensor.ndim == 3:
                 depth_tensor = depth_tensor.unsqueeze(1)
 
-            resized = F.interpolate(
-                depth_tensor.float(),
-                size=(height, width),
-                mode="bicubic",
-                align_corners=False,
-            ).squeeze()
+            resized = (
+                F.interpolate(
+                    depth_tensor.float(),
+                    size=(height, width),
+                    mode="bicubic",
+                    align_corners=False,
+                )
+                .squeeze(0)
+                .squeeze(0)
+            )
             raw_depth_map = resized.detach().cpu().numpy().astype(np.float32)
 
             normalized_map = normalize_relative_depth_map(
