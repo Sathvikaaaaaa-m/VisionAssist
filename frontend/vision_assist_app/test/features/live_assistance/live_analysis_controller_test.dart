@@ -106,6 +106,7 @@ class _LiveFakeRepository implements AnalysisRepository {
   final List<CancelToken?> cancelTokens = [];
   Completer<AnalyzeResponse>? pendingCompleter;
   Object? nextError;
+  AnalyzeOverallStatus nextStatus = AnalyzeOverallStatus.success;
   int _activeCount = 0;
   int maxConcurrent = 0;
 
@@ -142,17 +143,20 @@ class _LiveFakeRepository implements AnalysisRepository {
         });
         return await completer.future;
       }
-      return _responseFor(input.filePath);
+      return _responseFor(input.filePath, status: nextStatus);
     } finally {
       _activeCount--;
     }
   }
 }
 
-AnalyzeResponse _responseFor(String description) {
+AnalyzeResponse _responseFor(
+  String description, {
+  AnalyzeOverallStatus status = AnalyzeOverallStatus.success,
+}) {
   return AnalyzeResponse(
     requestId: 'req-$description',
-    status: AnalyzeOverallStatus.success,
+    status: status,
     message: 'Analysis completed.',
     image: const ImageMetadata(format: 'JPEG', width: 640, height: 480),
     analysis: AnalysisResult(sceneDescription: description),
@@ -456,4 +460,52 @@ void main() {
       expect(files.deletedPaths, contains('/fake/live_1.jpg'));
     },
   );
+
+  test('treats HTTP 200 status=error responses as failures and preserves partial_success', () async {
+    await cameraController.start();
+
+    // First frame succeeds so we can verify an error response does not overwrite it.
+    await controller.start();
+    await flush();
+    expect(state().completedCount, 1);
+    expect(state().failureCount, 0);
+    expect(state().latestFrameSequence, 1);
+    expect(
+      state().latestResponse?.analysis.sceneDescription,
+      '/fake/live_1.jpg',
+    );
+
+    // Next frame returns HTTP 200 with status: error.
+    repository.nextStatus = AnalyzeOverallStatus.error;
+    captureTimers.single.fire();
+    await flush();
+
+    expect(state().status, LiveAnalysisStatus.ready);
+    expect(state().completedCount, 1);
+    expect(state().failureCount, 1);
+    expect(
+      state().lastErrorMessage,
+      'Live scene analysis failed. Trying again shortly.',
+    );
+    expect(state().latestFrameSequence, 1);
+    expect(
+      state().latestResponse?.analysis.sceneDescription,
+      '/fake/live_1.jpg',
+    );
+
+    // Subsequent partial_success response recovers cleanly and updates latestResponse.
+    repository.nextStatus = AnalyzeOverallStatus.partialSuccess;
+    captureTimers.single.fire();
+    await flush();
+
+    expect(state().status, LiveAnalysisStatus.ready);
+    expect(state().completedCount, 2);
+    expect(state().failureCount, 1);
+    expect(state().lastErrorMessage, isNull);
+    expect(state().latestFrameSequence, 3);
+    expect(
+      state().latestResponse?.analysis.sceneDescription,
+      '/fake/live_3.jpg',
+    );
+  });
 }

@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/errors/api_exceptions.dart';
+import '../../../shared/models/analyze_response.dart';
 import '../../analysis/providers/analysis_providers.dart';
 import '../../image_acquisition/providers/image_acquisition_providers.dart';
 import 'live_analysis_state.dart';
@@ -215,16 +216,28 @@ class LiveAnalysisController extends Notifier<LiveAnalysisState> {
           return;
         }
 
-        final isNewerFrame = frame.sequence > (state.latestFrameSequence ?? 0);
-        state = state.copyWith(
-          status: LiveAnalysisStatus.ready,
-          latestResponse: isNewerFrame ? response : null,
-          latestFrameSequence: isNewerFrame ? frame.sequence : null,
-          clearActiveFrame: true,
-          completedCount: state.completedCount + 1,
-          clearRetryAfter: true,
-          clearError: true,
-        );
+        if (response.status == AnalyzeOverallStatus.error) {
+          state = state.copyWith(
+            status: LiveAnalysisStatus.ready,
+            clearActiveFrame: true,
+            failureCount: state.failureCount + 1,
+            clearRetryAfter: true,
+            lastErrorMessage:
+                'Live scene analysis failed. Trying again shortly.',
+          );
+        } else {
+          final isNewerFrame =
+              frame.sequence > (state.latestFrameSequence ?? 0);
+          state = state.copyWith(
+            status: LiveAnalysisStatus.ready,
+            latestResponse: isNewerFrame ? response : null,
+            latestFrameSequence: isNewerFrame ? frame.sequence : null,
+            clearActiveFrame: true,
+            completedCount: state.completedCount + 1,
+            clearRetryAfter: true,
+            clearError: true,
+          );
+        }
       } on RequestCancelledException {
         if (!_isCurrentGeneration(generation)) {
           return;
