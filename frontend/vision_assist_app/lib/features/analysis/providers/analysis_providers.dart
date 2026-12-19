@@ -3,12 +3,16 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/config/api_config.dart';
 import '../../../core/network/dio_client.dart';
+import '../../settings/providers/settings_providers.dart';
 import '../data/analysis_repository.dart';
 import '../data/dio_analysis_repository.dart';
 
-/// Provides centralized API configuration for the VisionAssist frontend.
+/// Provides centralized API configuration for the VisionAssist frontend,
+/// honoring persisted custom URL overrides when valid.
 final apiConfigProvider = Provider<ApiConfig>((ref) {
-  return ApiConfig.fromEnvironment();
+  return ref.watch(
+    appSettingsProvider.select((settings) => settings.toApiConfig()),
+  );
 });
 
 /// Provides the shared [Dio] client configured from [apiConfigProvider].

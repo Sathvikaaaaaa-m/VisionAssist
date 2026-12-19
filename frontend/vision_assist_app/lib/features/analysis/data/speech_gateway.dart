@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:developer' as developer;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 
@@ -18,6 +19,7 @@ class SpeechException implements Exception {
 class SpeechSettings {
   const SpeechSettings({
     this.preferredLocales = defaultPreferredLocales,
+    this.preferredVoiceName,
     this.speechRate = defaultSpeechRate,
     this.pitch = defaultPitch,
     this.volume = defaultVolume,
@@ -36,15 +38,100 @@ class SpeechSettings {
   static const double defaultVolume = 1.0;
 
   final List<String> preferredLocales;
+  final String? preferredVoiceName;
   final double speechRate;
   final double pitch;
   final double volume;
   final bool requestAudioFocus;
+
+  @override
+  bool operator ==(Object other) {
+    return identical(this, other) ||
+        other is SpeechSettings &&
+            listEquals(other.preferredLocales, preferredLocales) &&
+            other.preferredVoiceName == preferredVoiceName &&
+            other.speechRate == speechRate &&
+            other.pitch == pitch &&
+            other.volume == volume &&
+            other.requestAudioFocus == requestAudioFocus;
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    Object.hashAll(preferredLocales),
+    preferredVoiceName,
+    speechRate,
+    pitch,
+    volume,
+    requestAudioFocus,
+  );
 }
 
-/// Selects the highest-quality installed offline English voice matching
-/// [preferredLocales] in priority order.
-Map<String, String>? selectPreferredEnglishVoice(
+/// Descriptor for an installed offline English voice reported by the TTS engine.
+class AvailableSpeechVoice {
+  const AvailableSpeechVoice({required this.name, required this.locale});
+
+  final String name;
+  final String locale;
+
+  @override
+  bool operator ==(Object other) {
+    return identical(this, other) ||
+        other is AvailableSpeechVoice &&
+            other.name == name &&
+            other.locale == locale;
+  }
+
+  @override
+  int get hashCode => Object.hash(name, locale);
+}
+
+({
+  String name,
+  String locale,
+  String normalizedLocale,
+  Map<Object?, Object?> raw,
+})?
+_extractOfflineEnglishEntry(Object? entry) {
+  if (entry is! Map<Object?, Object?>) return null;
+
+  final name = entry['name']?.toString().trim();
+  final locale = entry['locale']?.toString().trim();
+  if (name == null || name.isEmpty || locale == null || locale.isEmpty) {
+    return null;
+  }
+
+  final networkRequired = entry['network_required']
+      ?.toString()
+      .trim()
+      .toLowerCase();
+  if (networkRequired == '1' || networkRequired == 'true') {
+    return null;
+  }
+
+  final features = (entry['features']?.toString() ?? '').toLowerCase().split(
+    RegExp(r'[\s,]+'),
+  );
+  if (features.contains('notinstalled')) {
+    return null;
+  }
+
+  final normalizedLocale = _normalizeLocale(locale);
+  if (normalizedLocale != 'en' && !normalizedLocale.startsWith('en-')) {
+    return null;
+  }
+
+  return (
+    name: name,
+    locale: locale,
+    normalizedLocale: normalizedLocale,
+    raw: entry,
+  );
+}
+
+/// Lists deduplicated, installed offline English voices ranked by quality and
+/// preferred locale priority.
+List<AvailableSpeechVoice> listAvailableOfflineEnglishVoices(
   Iterable<Object?> rawVoices, {
   List<String> preferredLocales = SpeechSettings.defaultPreferredLocales,
 }) {
@@ -52,43 +139,88 @@ Map<String, String>? selectPreferredEnglishVoice(
     for (var i = 0; i < preferredLocales.length; i++)
       _normalizeLocale(preferredLocales[i]): i,
   };
+  final ranked = <_RankedVoice>[];
+  final seen = <String>{};
+
+  for (final entry in rawVoices) {
+    final parsed = _extractOfflineEnglishEntry(entry);
+    if (parsed == null) continue;
+    if (!seen.add('${parsed.name}|${parsed.locale}')) continue;
+    ranked.add(
+      _RankedVoice(
+        name: parsed.name,
+        locale: parsed.locale,
+        localeRank:
+            localePriority[parsed.normalizedLocale] ?? preferredLocales.length,
+        qualityRank: _qualityRank(parsed.raw['quality']?.toString()),
+        latencyRank: _latencyRank(parsed.raw['latency']?.toString()),
+      ),
+    );
+  }
+
+  ranked.sort((a, b) => a.compareTo(b));
+  return [
+    for (final item in ranked)
+      AvailableSpeechVoice(name: item.name, locale: item.locale),
+  ];
+}
+
+/// Safely queries installed offline English voices from [FlutterTts].
+Future<List<AvailableSpeechVoice>> queryAvailableOfflineEnglishVoices({
+  FlutterTts? tts,
+  List<String> preferredLocales = SpeechSettings.defaultPreferredLocales,
+}) async {
+  final client = tts ?? FlutterTts();
+  try {
+    final raw = await client.getVoices;
+    if (raw is! Iterable<Object?>) {
+      return const <AvailableSpeechVoice>[];
+    }
+    return listAvailableOfflineEnglishVoices(
+      raw,
+      preferredLocales: preferredLocales,
+    );
+  } on MissingPluginException {
+    return const <AvailableSpeechVoice>[];
+  } on PlatformException {
+    return const <AvailableSpeechVoice>[];
+  } on TimeoutException {
+    return const <AvailableSpeechVoice>[];
+  }
+}
+
+/// Selects the highest-quality installed offline English voice matching
+/// [preferredVoiceName] (when installed) or [preferredLocales] in priority
+/// order.
+Map<String, String>? selectPreferredEnglishVoice(
+  Iterable<Object?> rawVoices, {
+  List<String> preferredLocales = SpeechSettings.defaultPreferredLocales,
+  String? preferredVoiceName,
+}) {
+  final localePriority = <String, int>{
+    for (var i = 0; i < preferredLocales.length; i++)
+      _normalizeLocale(preferredLocales[i]): i,
+  };
+  final normalizedRequestedVoice = preferredVoiceName?.trim();
 
   _RankedVoice? best;
   for (final entry in rawVoices) {
-    if (entry is! Map<Object?, Object?>) continue;
+    final parsed = _extractOfflineEnglishEntry(entry);
+    if (parsed == null) continue;
 
-    final name = entry['name']?.toString().trim();
-    final locale = entry['locale']?.toString().trim();
-    if (name == null || name.isEmpty || locale == null || locale.isEmpty) {
-      continue;
-    }
-
-    final networkRequired = entry['network_required']
-        ?.toString()
-        .trim()
-        .toLowerCase();
-    if (networkRequired == '1' || networkRequired == 'true') {
-      continue;
-    }
-
-    final features = (entry['features']?.toString() ?? '').toLowerCase().split(
-      RegExp(r'[\s,]+'),
-    );
-    if (features.contains('notinstalled')) {
-      continue;
-    }
-
-    final normalized = _normalizeLocale(locale);
-    if (normalized != 'en' && !normalized.startsWith('en-')) {
-      continue;
+    if (normalizedRequestedVoice != null &&
+        normalizedRequestedVoice.isNotEmpty &&
+        parsed.name == normalizedRequestedVoice) {
+      return <String, String>{'name': parsed.name, 'locale': parsed.locale};
     }
 
     final candidate = _RankedVoice(
-      name: name,
-      locale: locale,
-      localeRank: localePriority[normalized] ?? preferredLocales.length,
-      qualityRank: _qualityRank(entry['quality']?.toString()),
-      latencyRank: _latencyRank(entry['latency']?.toString()),
+      name: parsed.name,
+      locale: parsed.locale,
+      localeRank:
+          localePriority[parsed.normalizedLocale] ?? preferredLocales.length,
+      qualityRank: _qualityRank(parsed.raw['quality']?.toString()),
+      latencyRank: _latencyRank(parsed.raw['latency']?.toString()),
     );
 
     if (best == null || candidate.compareTo(best) < 0) {
@@ -317,6 +449,7 @@ class FlutterTtsSpeechGateway implements SpeechGateway {
     final preferredVoice = selectPreferredEnglishVoice(
       rawVoices,
       preferredLocales: _settings.preferredLocales,
+      preferredVoiceName: _settings.preferredVoiceName,
     );
     if (preferredVoice == null) {
       developer.log(

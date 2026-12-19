@@ -30,6 +30,7 @@ class AppSectionCard extends StatelessWidget {
         title != null || subtitle != null || icon != null || trailing != null;
 
     return Card(
+      semanticContainer: false,
       child: Padding(
         padding: padding ?? const EdgeInsets.all(AppSpacing.md),
         child: Column(

@@ -2,18 +2,69 @@ import 'dart:async';
 import 'dart:developer' as developer;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_tts/flutter_tts.dart';
 
+import '../../settings/providers/settings_providers.dart';
 import '../data/speech_gateway.dart';
 
-/// Provides speech synthesis settings for voice selection and pacing.
+/// Shared singleton [FlutterTts] plugin client so secondary queries (such as
+/// voice enumeration) never overwrite the static `MethodChannel` handler used
+/// by [speechGatewayProvider].
+final flutterTtsProvider = Provider<FlutterTts>((ref) => FlutterTts());
+
+/// Provides reactive speech synthesis settings derived from persisted preferences.
 final speechSettingsProvider = Provider<SpeechSettings>((ref) {
-  return const SpeechSettings();
+  return ref.watch(
+    appSettingsProvider.select((settings) => settings.toSpeechSettings()),
+  );
 });
 
 /// Provides text-to-speech output.
 final speechGatewayProvider = Provider<SpeechGateway>((ref) {
-  return FlutterTtsSpeechGateway(settings: ref.watch(speechSettingsProvider));
+  return FlutterTtsSpeechGateway(
+    tts: ref.watch(flutterTtsProvider),
+    settings: ref.watch(speechSettingsProvider),
+  );
 });
+
+/// Enumerates installed offline English voices available to the TTS engine,
+/// cancelling its timeout cleanly if the listener disposes.
+final availableSpeechVoicesProvider =
+    FutureProvider.autoDispose<List<AvailableSpeechVoice>>((ref) {
+      final tts = ref.watch(flutterTtsProvider);
+      final preferredLocales = ref.watch(
+        speechSettingsProvider.select((s) => s.preferredLocales),
+      );
+      var cancelled = false;
+      final completer = Completer<List<AvailableSpeechVoice>>();
+      final timeoutTimer = Timer(const Duration(seconds: 5), () {
+        if (!cancelled && !completer.isCompleted) {
+          completer.complete(const <AvailableSpeechVoice>[]);
+        }
+      });
+
+      ref.onDispose(() {
+        cancelled = true;
+        timeoutTimer.cancel();
+        if (!completer.isCompleted) {
+          completer.complete(const <AvailableSpeechVoice>[]);
+        }
+      });
+
+      unawaited(
+        queryAvailableOfflineEnglishVoices(
+          tts: tts,
+          preferredLocales: preferredLocales,
+        ).then((voices) {
+          timeoutTimer.cancel();
+          if (!cancelled && !completer.isCompleted) {
+            completer.complete(voices);
+          }
+        }),
+      );
+
+      return completer.future;
+    });
 
 /// Controls spoken descriptions and stops them when the results close.
 final speechProvider =
@@ -62,7 +113,7 @@ class SpeechController extends Notifier<SpeechState> {
 
   @override
   SpeechState build() {
-    final gateway = ref.read(speechGatewayProvider);
+    final gateway = ref.watch(speechGatewayProvider);
     _gateway = gateway;
     ref.onDispose(() {
       if (_request > 0) {

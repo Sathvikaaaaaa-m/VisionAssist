@@ -74,6 +74,7 @@ class AccessibleButtonWrapper extends StatelessWidget {
         : (semanticLabel ?? label);
 
     return Semantics(
+      container: true,
       button: true,
       enabled: enabled,
       label: effectiveLabel,

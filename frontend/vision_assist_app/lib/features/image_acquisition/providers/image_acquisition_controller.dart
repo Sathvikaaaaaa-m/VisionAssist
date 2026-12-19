@@ -7,6 +7,7 @@ import '../../../core/errors/api_exceptions.dart';
 import '../../../shared/models/analyze_response.dart';
 import '../../../shared/models/image_input.dart';
 import '../../analysis/providers/analysis_providers.dart';
+import '../../history/providers/analysis_history_providers.dart';
 import '../data/camera_gateway.dart';
 import '../data/gallery_gateway.dart';
 import '../data/image_file_service.dart';
@@ -220,6 +221,11 @@ class ImageAcquisitionController extends Notifier<ImageAcquisitionState> {
         return;
       }
       state = AnalysisComplete(image, response);
+      unawaited(
+        ref
+            .read(analysisHistoryProvider.notifier)
+            .recordAnalysis(image: image, response: response),
+      );
     } on RequestCancelledException {
       if (!_isCurrent(operation)) return;
       state = ImageReady(image);
