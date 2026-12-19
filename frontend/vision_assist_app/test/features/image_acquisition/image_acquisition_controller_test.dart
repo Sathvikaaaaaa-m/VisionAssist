@@ -499,5 +499,90 @@ void main() {
       repository.gate!.complete();
       await expectLater(submission, completes);
     });
+
+    test('cancels in-flight CancelToken and deletes camera capture when disposed during SubmittingImage', () async {
+      await controller.startCamera();
+      await controller.capture();
+      expect(state(), isA<ImageReady>());
+      expect(files.deletedPaths, isEmpty);
+
+      repository.throwOnCancel = true;
+      repository.gate = Completer<void>();
+      final submission = controller.submit();
+      expect(state(), isA<SubmittingImage>());
+      final token = repository.cancelTokens.single!;
+      expect(token.isCancelled, isFalse);
+
+      container.dispose();
+      await expectLater(submission, completes);
+
+      expect(token.isCancelled, isTrue);
+      expect(files.deletedPaths, ['/fake/photo.jpg']);
+    });
+
+    test('deletes camera capture when disposed during ImageReady and AnalysisComplete', () async {
+      await controller.startCamera();
+      await controller.capture();
+      expect(state(), isA<ImageReady>());
+      expect(files.deletedPaths, isEmpty);
+
+      container.dispose();
+      expect(files.deletedPaths, ['/fake/photo.jpg']);
+
+      // Also verify AnalysisComplete cleanup with a fresh container.
+      final c2 = ProviderContainer(
+        overrides: [
+          cameraGatewayProvider.overrideWithValue(camera),
+          galleryGatewayProvider.overrideWithValue(gallery),
+          imageFileServiceProvider.overrideWithValue(files),
+          analysisRepositoryProvider.overrideWithValue(repository),
+        ],
+      );
+      c2.listen(imageAcquisitionProvider, (_, _) {});
+      final ctrl2 = c2.read(imageAcquisitionProvider.notifier);
+      await ctrl2.startCamera();
+      await ctrl2.capture();
+      await ctrl2.submit();
+      expect(c2.read(imageAcquisitionProvider), isA<AnalysisComplete>());
+
+      c2.dispose();
+      expect(files.deletedPaths, ['/fake/photo.jpg', '/fake/photo.jpg']);
+    });
+
+    test(
+      'cancels in-flight upload on dispose without deleting gallery images',
+      () async {
+        await controller.pickFromGallery();
+        repository.throwOnCancel = true;
+        repository.gate = Completer<void>();
+
+        final submission = controller.submit();
+        final token = repository.cancelTokens.single!;
+
+        container.dispose();
+        await expectLater(submission, completes);
+
+        expect(token.isCancelled, isTrue);
+        expect(files.deletedPaths, isEmpty);
+      },
+    );
+
+    test(
+      'cancels in-flight upload when discard or startCamera is called',
+      () async {
+        await controller.startCamera();
+        await controller.capture();
+        repository.throwOnCancel = true;
+        repository.gate = Completer<void>();
+
+        final submission = controller.submit();
+        final token = repository.cancelTokens.single!;
+        await controller.discard();
+        await expectLater(submission, completes);
+
+        expect(token.isCancelled, isTrue);
+        expect(files.deletedPaths, ['/fake/photo.jpg']);
+      },
+    );
   });
 }

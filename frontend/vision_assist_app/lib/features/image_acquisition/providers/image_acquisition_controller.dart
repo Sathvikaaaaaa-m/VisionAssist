@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/errors/api_exceptions.dart';
@@ -24,6 +25,8 @@ class ImageAcquisitionController extends Notifier<ImageAcquisitionState> {
   static const _openingCamera = AcquisitionLoading('Starting camera...');
 
   CameraSession? _session;
+  CancelToken? _activeCancelToken;
+  ImageInput? _retainedImage;
 
   /// Identifies the latest operation, so late results from others are ignored.
   int _operation = 0;
@@ -34,7 +37,16 @@ class ImageAcquisitionController extends Notifier<ImageAcquisitionState> {
 
   @override
   ImageAcquisitionState build() {
-    ref.onDispose(() => unawaited(_releaseCamera()));
+    final files = ref.read(imageFileServiceProvider);
+    ref.onDispose(() {
+      _cancelInFlightUpload('Image acquisition disposed.');
+      final retained = _retainedImage;
+      _retainedImage = null;
+      unawaited(_releaseCamera());
+      if (retained != null) {
+        unawaited(files.deleteCapture(retained));
+      }
+    });
     return const AcquisitionLoading('Getting ready...');
   }
 
@@ -54,7 +66,9 @@ class ImageAcquisitionController extends Notifier<ImageAcquisitionState> {
 
     final gateway = ref.read(cameraGatewayProvider);
     final operation = ++_operation;
-    final replacedImage = _currentImage;
+    _cancelInFlightUpload('Camera restarted.');
+    final replacedImage = _retainedImage ?? _currentImage;
+    _retainedImage = null;
     _resumeCamera = false;
     state = _openingCamera;
     await _releaseCamera();
@@ -109,6 +123,7 @@ class ImageAcquisitionController extends Notifier<ImageAcquisitionState> {
         await files.deleteCapture(image);
         return;
       }
+      _retainedImage = image;
       state = ImageReady(image);
     } on CameraGatewayException catch (exc) {
       await _deleteRawPath(files, capturedPath);
@@ -130,7 +145,8 @@ class ImageAcquisitionController extends Notifier<ImageAcquisitionState> {
     final gallery = ref.read(galleryGatewayProvider);
     final files = ref.read(imageFileServiceProvider);
     final operation = ++_operation;
-    final previous = _currentImage;
+    _cancelInFlightUpload('Gallery opened.');
+    final previous = _retainedImage ?? _currentImage;
     _resumeCamera = false;
     state = const AcquisitionLoading('Opening gallery...');
     await _releaseCamera();
@@ -149,6 +165,7 @@ class ImageAcquisitionController extends Notifier<ImageAcquisitionState> {
       state = const AcquisitionLoading('Checking image...');
       final image = await files.prepare(path, source: ImageSourceType.gallery);
       if (!_isCurrent(operation)) return;
+      _retainedImage = image;
       state = ImageReady(image);
       await _deleteCapture(previous);
     } on GalleryGatewayException catch (exc) {
@@ -166,7 +183,9 @@ class ImageAcquisitionController extends Notifier<ImageAcquisitionState> {
 
   /// Removes the current image.
   Future<void> discard() async {
-    final image = _currentImage;
+    _cancelInFlightUpload('Image discarded.');
+    final image = _retainedImage ?? _currentImage;
+    _retainedImage = null;
     _operation++;
     _resumeCamera = false;
     state = const NoImageSelected();
@@ -181,9 +200,16 @@ class ImageAcquisitionController extends Notifier<ImageAcquisitionState> {
     final repository = ref.read(analysisRepositoryProvider);
     final operation = ++_operation;
     final image = current.image;
+    _cancelInFlightUpload('Replaced by new submission.');
+    final cancelToken = CancelToken();
+    _activeCancelToken = cancelToken;
+    _retainedImage = image;
     state = SubmittingImage(image);
     try {
-      final response = await repository.analyzeImage(image);
+      final response = await repository.analyzeImage(
+        image,
+        cancelToken: cancelToken,
+      );
       if (!_isCurrent(operation)) return;
       if (response.status == AnalyzeOverallStatus.error) {
         _failSubmission(
@@ -194,6 +220,9 @@ class ImageAcquisitionController extends Notifier<ImageAcquisitionState> {
         return;
       }
       state = AnalysisComplete(image, response);
+    } on RequestCancelledException {
+      if (!_isCurrent(operation)) return;
+      state = ImageReady(image);
     } on ApiException catch (exc) {
       _failSubmission(
         operation,
@@ -207,6 +236,10 @@ class ImageAcquisitionController extends Notifier<ImageAcquisitionState> {
         image,
         'Something unexpected went wrong. Please try again.',
       );
+    } finally {
+      if (identical(_activeCancelToken, cancelToken)) {
+        _activeCancelToken = null;
+      }
     }
   }
 
@@ -281,6 +314,14 @@ class ImageAcquisitionController extends Notifier<ImageAcquisitionState> {
   }
 
   bool _isCurrent(int operation) => ref.mounted && operation == _operation;
+
+  void _cancelInFlightUpload([String reason = 'Analysis cancelled.']) {
+    final token = _activeCancelToken;
+    _activeCancelToken = null;
+    if (token != null && !token.isCancelled) {
+      token.cancel(reason);
+    }
+  }
 
   Future<void> _releaseCamera() async {
     final session = _session;

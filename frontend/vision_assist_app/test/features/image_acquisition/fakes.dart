@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:dio/dio.dart' show CancelToken;
 import 'package:flutter/widgets.dart';
 
+import 'package:vision_assist_app/core/errors/api_exceptions.dart';
 import 'package:vision_assist_app/features/analysis/data/analysis_repository.dart';
 import 'package:vision_assist_app/features/image_acquisition/data/camera_gateway.dart';
 import 'package:vision_assist_app/features/image_acquisition/data/gallery_gateway.dart';
@@ -108,11 +109,16 @@ class FakeImageFileService implements ImageFileService {
 
 class FakeAnalysisRepository implements AnalysisRepository {
   final List<ImageInput> submitted = [];
+  final List<CancelToken?> cancelTokens = [];
   Object? error;
   AnalyzeResponse response = analyzeResponse();
 
   /// When set, [analyzeImage] waits for it before returning.
   Completer<void>? gate;
+
+  /// When `true`, cancelling [cancelToken] fails an awaiting [gate] with
+  /// [RequestCancelledException], simulating Dio cancellation.
+  bool throwOnCancel = false;
 
   @override
   Future<AnalyzeResponse> analyzeImage(
@@ -120,7 +126,20 @@ class FakeAnalysisRepository implements AnalysisRepository {
     CancelToken? cancelToken,
   }) async {
     submitted.add(input);
-    await gate?.future;
+    cancelTokens.add(cancelToken);
+    final pending = gate;
+    if (pending != null) {
+      if (throwOnCancel && cancelToken != null) {
+        unawaited(
+          cancelToken.whenCancel.then((_) {
+            if (!pending.isCompleted) {
+              pending.completeError(const RequestCancelledException());
+            }
+          }),
+        );
+      }
+      await pending.future;
+    }
     final analyzeError = error;
     if (analyzeError != null) throw analyzeError;
     return response;

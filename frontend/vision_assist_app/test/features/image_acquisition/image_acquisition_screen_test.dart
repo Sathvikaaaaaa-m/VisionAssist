@@ -142,6 +142,31 @@ void main() {
     expect(camera.sessions.single.disposeCount, 1);
   });
 
+  testWidgets(
+    'pageBack during upload cancels active CancelToken and deletes captured photo',
+    (tester) async {
+      await openFromHome(tester, 'Start Camera Analysis');
+      await tapButton(tester, 'Take Photo');
+      await tester.pumpAndSettle();
+      expect(files.deletedPaths, isEmpty);
+
+      repository.throwOnCancel = true;
+      repository.gate = Completer<void>();
+      await tapButton(tester, 'Analyze Image');
+      await tester.pump();
+      expect(find.byType(LoadingStateView), findsOneWidget);
+      final token = repository.cancelTokens.single!;
+      expect(token.isCancelled, isFalse);
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      expect(find.byType(HomeScreen), findsOneWidget);
+      expect(token.isCancelled, isTrue);
+      expect(files.deletedPaths, ['/fake/photo.jpg']);
+    },
+  );
+
   testWidgets('camera and review screens fit large text on a small phone', (
     tester,
   ) async {
