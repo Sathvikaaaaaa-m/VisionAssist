@@ -93,19 +93,38 @@ class AnalysisService:
             except Exception:
                 logger.exception("Eager preload failed for module '%s'", name)
 
+    def prepare_image(
+        self,
+        image_bytes: bytes,
+        content_type: str | None,
+        request_id: str,
+    ) -> tuple[ImageMetadata, np.ndarray, float]:
+        start = time.perf_counter()
+        self.validate_content_type(content_type, request_id)
+        self._validate_size(image_bytes, request_id)
+        metadata, decoded_bgr = self._decode_and_validate_image(
+            image_bytes, request_id
+        )
+        return metadata, decoded_bgr, time.perf_counter() - start
+
     def analyze_image(
         self,
         image_bytes: bytes,
         content_type: str | None,
         request_id: str | None = None,
+        *,
+        prepared_image: tuple[ImageMetadata, np.ndarray, float] | None = None,
     ) -> AnalyzeResponse:
         """Validate an uploaded image and sequentially run YOLO, OCR, and Depth."""
         req_id = request_id or uuid.uuid4().hex
-        total_start = time.perf_counter()
 
-        self._validate_content_type(content_type, req_id)
-        self._validate_size(image_bytes, req_id)
-        metadata, decoded_bgr = self._decode_and_validate_image(image_bytes, req_id)
+        if prepared_image is None:
+            prepared_image = self.prepare_image(
+                image_bytes, content_type, req_id
+            )
+
+        metadata, decoded_bgr, validation_seconds = prepared_image
+        total_start = time.perf_counter()
 
         raw_objects, det_status, det_ms = self._run_object_detection(decoded_bgr, req_id)
         recognized_text, ocr_status, ocr_ms = self._run_ocr(decoded_bgr, req_id)
@@ -132,7 +151,10 @@ class AnalysisService:
             request_id=req_id,
         )
 
-        total_ms = round((time.perf_counter() - total_start) * 1000.0, 2)
+        total_ms = round(
+            (time.perf_counter() - total_start + validation_seconds) * 1000.0,
+            2,
+        )
 
         statuses = (
             det_status.status,
@@ -579,7 +601,7 @@ class AnalysisService:
                 elapsed_ms,
             )
 
-    def _validate_content_type(self, content_type: str | None, request_id: str) -> None:
+    def validate_content_type(self, content_type: str | None, request_id: str) -> None:
         """Ensure the declared HTTP content type is an allowed image type."""
         normalized = (content_type or "").split(";")[0].strip().lower()
         if normalized not in self._settings.allowed_content_types:
