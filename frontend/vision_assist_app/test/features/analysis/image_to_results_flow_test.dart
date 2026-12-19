@@ -12,6 +12,7 @@ import 'package:vision_assist_app/core/network/dio_client.dart';
 import 'package:vision_assist_app/features/analysis/providers/analysis_providers.dart';
 import 'package:vision_assist_app/features/analysis/providers/speech_controller.dart';
 import 'package:vision_assist_app/features/image_acquisition/providers/image_acquisition_providers.dart';
+import 'package:vision_assist_app/features/settings/providers/settings_providers.dart';
 
 import '../image_acquisition/fakes.dart';
 import 'analysis_fixtures.dart';
@@ -105,6 +106,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          hasCompletedOnboardingProvider.overrideWithValue(true),
           apiConfigProvider.overrideWithValue(config),
           dioProvider.overrideWithValue(
             DioClientFactory.create(config, httpClientAdapter: adapter),

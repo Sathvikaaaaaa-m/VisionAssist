@@ -1,12 +1,17 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:vision_assist_app/app/app.dart';
 import 'package:vision_assist_app/app/router.dart';
 import 'package:vision_assist_app/features/home/home_screen.dart';
 import 'package:vision_assist_app/features/image_acquisition/image_acquisition_screen.dart';
 import 'package:vision_assist_app/features/image_acquisition/providers/image_acquisition_providers.dart';
 import 'package:vision_assist_app/features/live_assistance/live_camera_screen.dart';
+import 'package:vision_assist_app/features/onboarding/onboarding_screen.dart';
+import 'package:vision_assist_app/features/settings/data/preferences_repository.dart';
+import 'package:vision_assist_app/features/settings/providers/settings_providers.dart';
 import 'package:vision_assist_app/features/settings/settings_screen.dart';
 
 import '../features/image_acquisition/fakes.dart';
@@ -143,12 +148,7 @@ void main() {
     expect(camera.sessions, hasLength(1));
   });
 
-  for (final route in [
-    '/unknown',
-    AppRoutes.onboarding,
-    AppRoutes.analysis,
-    AppRoutes.settings,
-  ]) {
+  for (final route in ['/unknown', AppRoutes.analysis]) {
     testWidgets('shows accessible fallback for $route', (tester) async {
       final router = createAppRouter();
       addTearDown(router.dispose);
@@ -234,4 +234,87 @@ void main() {
       expect(router.state.uri.toString(), AppRoutes.home);
     });
   }
+
+  testWidgets(
+    'first-run launches on /onboarding, persists completion, and supports replay from Settings',
+    (WidgetTester tester) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final prefs = await SharedPreferences.getInstance();
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+          child: const VisionAssistApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Fresh launch directs user to OnboardingScreen.
+      expect(find.byType(OnboardingScreen), findsOneWidget);
+
+      // Skipping completes onboarding and opens HomeScreen.
+      final skipButton = find.text('Skip');
+      await tester.ensureVisible(skipButton);
+      await tester.pumpAndSettle();
+      await tester.tap(skipButton);
+      await tester.pumpAndSettle();
+      expect(find.byType(HomeScreen), findsOneWidget);
+
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(VisionAssistApp)),
+      );
+      expect(container.read(hasCompletedOnboardingProvider), isTrue);
+
+      // Preserve user theme preference before replaying from Settings.
+      await container
+          .read(appSettingsProvider.notifier)
+          .setThemeMode(ThemeMode.dark);
+      await tester.pumpAndSettle();
+
+      // Open Settings -> View Onboarding Guide -> Close Guide returns to Settings.
+      await tester.tap(find.byTooltip('Settings'));
+      await tester.pumpAndSettle();
+      expect(find.byType(SettingsScreen), findsOneWidget);
+
+      final replayButton = find.text('View Onboarding Guide');
+      await tester.ensureVisible(replayButton);
+      await tester.pumpAndSettle();
+      await tester.tap(replayButton);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(OnboardingScreen), findsOneWidget);
+      expect(find.text('Onboarding Guide'), findsOneWidget);
+
+      final closeButton = find.text('Close Guide');
+      await tester.ensureVisible(closeButton);
+      await tester.pumpAndSettle();
+      await tester.tap(closeButton);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(SettingsScreen), findsOneWidget);
+      expect(container.read(themeModeProvider), ThemeMode.dark);
+      expect(container.read(hasCompletedOnboardingProvider), isTrue);
+    },
+  );
+
+  testWidgets(
+    'subsequent launch with completed onboarding opens HomeScreen directly',
+    (WidgetTester tester) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        SharedPreferencesPreferencesRepository.keyOnboardingCompleted: true,
+      });
+      final prefs = await SharedPreferences.getInstance();
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+          child: const VisionAssistApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(HomeScreen), findsOneWidget);
+      expect(find.byType(OnboardingScreen), findsNothing);
+    },
+  );
 }
