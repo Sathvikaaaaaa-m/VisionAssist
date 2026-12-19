@@ -7,6 +7,7 @@ import 'package:vision_assist_app/features/home/home_screen.dart';
 import 'package:vision_assist_app/features/image_acquisition/image_acquisition_screen.dart';
 import 'package:vision_assist_app/features/image_acquisition/providers/image_acquisition_providers.dart';
 import 'package:vision_assist_app/features/live_assistance/live_camera_screen.dart';
+import 'package:vision_assist_app/features/settings/settings_screen.dart';
 
 import '../features/image_acquisition/fakes.dart';
 
@@ -96,7 +97,7 @@ void main() {
   );
 
   testWidgets(
-    'shows placeholder feedback for unavailable Settings route on HomeScreen',
+    'navigates from HomeScreen Settings button to /settings and renders SettingsScreen',
     (WidgetTester tester) async {
       final router = createAppRouter();
       addTearDown(router.dispose);
@@ -109,11 +110,13 @@ void main() {
       await tester.tap(find.byTooltip('Settings'));
       await tester.pumpAndSettle();
 
+      expect(router.state.uri.toString(), AppRoutes.settings);
+      expect(find.byType(SettingsScreen), findsOneWidget);
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
       expect(router.state.uri.toString(), AppRoutes.home);
-      expect(
-        find.text('Settings will be available in a future update.'),
-        findsOneWidget,
-      );
+      expect(find.byType(HomeScreen), findsOneWidget);
     },
   );
 
