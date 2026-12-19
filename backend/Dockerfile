@@ -39,8 +39,20 @@ COPY tests ./tests
 COPY .env.example ./.env.example
 COPY outputs/.gitkeep ./outputs/.gitkeep
 
-# Create mount points for persistent model cache volumes (no weights baked into image)
-RUN mkdir -p /models /root/.paddlex /root/.cache/huggingface /tmp/ultralytics
+# Runtime cache paths for the unprivileged application user.
+ENV HOME=/home/appuser \
+    PADDLE_PDX_CACHE_HOME=/home/appuser/.paddlex \
+    HF_HOME=/home/appuser/.cache/huggingface
+
+RUN groupadd --gid 10001 appuser \
+    && useradd --uid 10001 --gid appuser --create-home \
+        --shell /usr/sbin/nologin appuser \
+    && mkdir -p /models "$PADDLE_PDX_CACHE_HOME" "$HF_HOME" \
+        /tmp/ultralytics /app/outputs \
+    && chown -R appuser:appuser /models /home/appuser \
+        /tmp/ultralytics /app/outputs
+
+USER appuser
 
 EXPOSE 8000
 

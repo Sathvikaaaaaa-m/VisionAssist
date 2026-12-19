@@ -14,7 +14,7 @@ import torch
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from app.core.config import Settings, get_settings
+from app.core.config import Settings
 from app.core.exceptions import (
     ContextFusionError,
     VLMError,
@@ -361,9 +361,17 @@ def test_analyze_empty_file_rejected() -> None:
     assert data["error_code"] == "empty_file"
 
 
-def test_analyze_unsupported_content_type_rejected() -> None:
+def test_analyze_unsupported_content_type_rejected(
+    monkeypatch: Any,
+) -> None:
     """Verify non-image content types are rejected with HTTP 415."""
     client = _build_test_client()
+    async def fail_if_read(**kwargs: Any) -> bytes:
+        raise AssertionError("Invalid MIME type should not be read")
+    monkeypatch.setattr(
+        "app.api.routes._read_upload_bounded",
+        fail_if_read,
+    )
     response = client.post(
         "/analyze",
         files={"file": ("notes.txt", b"hello world", "text/plain")},
@@ -403,18 +411,20 @@ def test_analyze_corrupted_image_rejected() -> None:
     assert data["error_code"] == "invalid_image"
 
 
-def test_analyze_oversized_file_rejected() -> None:
-    """Verify uploads exceeding the configured size limit are rejected with HTTP 413."""
-    test_app = create_app(
-        object_detector=ObjectDetector(model_factory=lambda _: _StubYOLO()),
-        text_recognizer=TextRecognizer(engine_factory=lambda **_: _StubPaddleOCR()),
-        depth_estimator=DepthEstimator(
-            pipeline_factory=lambda *_: (_StubDepthProcessor(), _StubDepthModel())
-        ),
-        vlm_service=VLMService(settings=Settings(), provider=_StubVLMProvider()),
+def test_analyze_oversized_file_rejected(monkeypatch: Any) -> None:
+    from app.api import routes
+
+    client = _build_test_client(
+        settings=Settings(max_upload_size_mb=1)
     )
-    test_app.dependency_overrides[get_settings] = lambda: Settings(max_upload_size_mb=1)
-    client = TestClient(test_app)
+    original_read = routes._read_upload_bounded
+
+    async def check_limit(**kwargs: Any) -> bytes:
+        assert kwargs["max_bytes"] == 1024 * 1024
+        assert kwargs["max_mb"] == 1
+        return await original_read(**kwargs)
+
+    monkeypatch.setattr(routes, "_read_upload_bounded", check_limit)
 
     oversized_payload = b"\xff\xd8\xff" + b"0" * (1024 * 1024 + 128)
     response = client.post(
@@ -1460,3 +1470,56 @@ def test_analyze_malformed_detection_preserves_valid_objects(
     objects = response.json()["analysis"]["objects"]
     assert len(objects) == 1
     assert objects[0]["label"] == "person"
+
+
+def test_invalid_uploads_rejected_while_limiter_occupied() -> None:
+    settings = Settings(
+        max_upload_size_mb=1,
+        max_concurrent_analyses=1,
+        analysis_queue_timeout_seconds=0.0,
+    )
+    app = _build_test_client(settings=settings).app
+
+    async def scenario() -> None:
+        transport = httpx.ASGITransport(app=app)
+
+        async with httpx.AsyncClient(
+            transport=transport,
+            base_url="http://test",
+        ) as client:
+            async with app.state.analysis_limiter.acquire_slot():
+                cases = [
+                    (b"hello", "text/plain", 415, "unsupported_media_type"),
+                    (b"corrupted", "image/png", 400, "invalid_image"),
+                    (b"", "image/png", 400, "empty_file"),
+                    (b"0" * (1024 * 1024 + 1), "image/png", 413, "payload_too_large"),
+                ]
+
+                for payload, mime, status, error_code in cases:
+                    response = await client.post(
+                        "/analyze",
+                        files={"file": ("test.png", payload, mime)},
+                    )
+                    assert response.status_code == status
+                    body = response.json()
+                    assert body["status"] == "error"
+                    assert body["error_code"] == error_code
+                    assert body["request_id"] == response.headers["X-Request-ID"]
+                    assert "Retry-After" not in response.headers
+
+                valid = await client.post(
+                    "/analyze",
+                    files={
+                        "file": (
+                            "valid.png",
+                            _make_image_bytes("PNG", 64, 64),
+                            "image/png",
+                        )
+                    },
+                )
+                assert valid.status_code == 503
+                assert app.state.analysis_limiter.active_count == 1
+
+            assert app.state.analysis_limiter.active_count == 0
+
+    asyncio.run(scenario())
